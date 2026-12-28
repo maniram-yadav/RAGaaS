@@ -25,7 +25,7 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.deps import get_current_user
 from app.core.config import ConfigService, get_config_service
@@ -60,7 +60,9 @@ class DocumentResponse(BaseModel):
     filename: str
     file_type: str
     status: str
-    schema_json: dict[str, Any] | None
+    #: Serialized as `schema_json`; the attribute is named differently because
+    #: `BaseModel.schema_json` is an existing (deprecated) pydantic method.
+    document_schema: dict[str, Any] | None = Field(serialization_alias="schema_json")
     uploaded_by: UUID
     created_at: datetime
 
@@ -72,7 +74,7 @@ class DocumentResponse(BaseModel):
             filename=document.filename,
             file_type=document.file_type,
             status=DocumentStatus(document.status).value,
-            schema_json=document.schema_json,
+            document_schema=document.schema_json,
             uploaded_by=document.uploaded_by,
             created_at=document.created_at,
         )
