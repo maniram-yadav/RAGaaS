@@ -7,8 +7,8 @@ CRUD surface (`GET /api/documents`, `GET /api/documents/{id}`, `DELETE /api/docu
 §7. Implements STORY-010 on top of STORY-009's `Document`/`IDocumentRepository` and STORY-005's
 `IStorageService`: an uploaded file is validated (extension allow-list + a magic-byte content sniff),
 persisted through the active `IStorageService`, and recorded as a `Document` row via the active
-`IDocumentRepository` — created documents stay in `DocumentStatus.UPLOADED` since background processing
-(STORY-015) doesn't exist yet.
+`IDocumentRepository`. The response carries `DocumentStatus.UPLOADED`; the endpoint then leaves processing to
+the background task it queued (STORY-015, see [chunking-pipeline.md](chunking-pipeline.md)).
 
 ## Interfaces / contracts
 
@@ -16,7 +16,8 @@ persisted through the active `IStorageService`, and recorded as a `Document` row
   `IStorageService`/`IDocumentRepository` (resolved via `StorageFactory`/`RepositoryFactory`) and
   `ConfigService` — never a concrete storage/repository implementation (Dependency Inversion).
   - `POST /upload` — multipart upload; 201 with a `DocumentResponse` on success, `415` for a
-    disallowed/mismatched file type, `413` for an oversized file.
+    disallowed/mismatched file type, `413` for an oversized file. Queues `process_document`; if the broker
+    is unreachable the document is returned with status `failed`.
   - `GET ""` — lists documents scoped to the caller's org.
   - `GET /{document_id}` — 404s (never leaking existence) for a document outside the caller's org.
   - `DELETE /{document_id}` — deletes the stored object then the metadata row; 404s the same way as
@@ -70,3 +71,4 @@ pytest tests/integration -q   # requires Docker (testcontainers spins up postgre
 
 - STORY-010 — `POST /api/documents/upload` + `GET`/`GET {id}`/`DELETE` CRUD surface,
   `validate_upload`, and the `IDocumentRepository` half of `RepositoryFactory`.
+- STORY-015 — enqueues background processing after a successful upload.

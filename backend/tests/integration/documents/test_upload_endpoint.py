@@ -23,6 +23,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from app.api.deps import get_auth_service
+from app.api.documents import get_document_processing_enqueuer
 from app.core.config import ConfigService, get_config_service
 from app.core.repository_factory import RepositoryFactory, get_repository_factory
 from app.core.settings import get_settings
@@ -61,6 +62,9 @@ async def client(
         config_service=fixed_config_service
     )
     app.dependency_overrides[get_config_service] = lambda: fixed_config_service
+    # Background processing isn't under test here (see `test_upload_processing.py`),
+    # so nothing may be published to whatever broker `REDIS_URL` named at import.
+    app.dependency_overrides[get_document_processing_enqueuer] = lambda: lambda document_id: None
 
     transport = ASGITransport(app=app)
     try:
@@ -72,6 +76,7 @@ async def client(
             get_repository_factory,
             get_storage_factory,
             get_config_service,
+            get_document_processing_enqueuer,
         ):
             app.dependency_overrides.pop(dependency, None)
 

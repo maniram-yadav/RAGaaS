@@ -66,6 +66,7 @@ def _default_llm_section(settings: Settings) -> dict[str, Any]:
         "model": settings.llm_model,
         "temperature": settings.llm_temperature,
         "max_tokens": settings.llm_max_tokens,
+        "embedding_active": settings.llm_embedding_active,
         "embedding_model": settings.llm_embedding_model,
     }
 
@@ -94,6 +95,11 @@ def _default_ingestion_section(settings: Settings) -> dict[str, Any]:
     return {
         "max_upload_size_bytes": settings.ingestion_max_upload_size_bytes,
         "allowed_extensions": allowed_extensions,
+        "chunking": {
+            "chunk_size": settings.ingestion_chunk_size,
+            "chunk_overlap": settings.ingestion_chunk_overlap,
+            "by_file_type": {},
+        },
     }
 
 

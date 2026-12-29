@@ -6,9 +6,10 @@ Multipart upload plus the basic CRUD surface from plan §7
 `RepositoryFactory`) and `ConfigService` — never a concrete storage/repository
 implementation (Dependency Inversion).
 
-Out of scope here (per the story): actually parsing/loading a document's
-*content* (STORY-011+) and enqueuing background processing (STORY-015) — a
-freshly uploaded `Document` stays in `DocumentStatus.UPLOADED`.
+A successful upload is answered while the `Document` is still
+`DocumentStatus.UPLOADED`; parsing/chunking its content happens in the
+background `process_document` Celery task enqueued here (STORY-015), so
+clients poll `GET /{id}` to follow the status.
 
 Multi-tenancy: every query is scoped by the caller's `org_id`. `list_by_org`
 filters at the query level; `get`/`delete` 404 (never leak existence) for a
@@ -20,6 +21,9 @@ instead, keeping isolation meaningful without a real `Organization` model.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -42,6 +46,9 @@ from app.domain.ingestion.upload_validation import validate_upload
 from app.domain.storage.errors import StorageObjectNotFoundError
 from app.domain.storage.service import IStorageService
 from app.domain.users.entities import User
+from app.workers import ingestion_tasks
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
@@ -99,6 +106,14 @@ async def get_storage_service(
     return await storage_factory.get_storage_service()
 
 
+def get_document_processing_enqueuer() -> Callable[[str], Any]:
+    """The callable that queues a document id for background processing.
+
+    A dependency so tests can substitute a recorder and never need a broker.
+    """
+    return ingestion_tasks.process_document.delay
+
+
 async def _read_capped(file: UploadFile, cap: int) -> bytes:
     """Read at most `cap + 1` bytes from `file`.
 
@@ -125,12 +140,14 @@ async def upload_document(
     document_repository: IDocumentRepository = Depends(get_document_repository),
     storage_service: IStorageService = Depends(get_storage_service),
     config_service: ConfigService = Depends(get_config_service),
+    enqueue_processing: Callable[[str], Any] = Depends(get_document_processing_enqueuer),
 ) -> DocumentResponse:
-    """Validate, store, and record metadata for an uploaded file.
+    """Validate, store, and record an uploaded file, then queue its processing.
 
     Rejects an oversized or disallowed file type with a clear 4xx before
-    anything is persisted. Does not enqueue background processing
-    (STORY-015) — the created `Document` stays `DocumentStatus.UPLOADED`.
+    anything is persisted. If the broker is unreachable the upload itself
+    still stands, but the document is marked `DocumentStatus.FAILED` rather
+    than left waiting for a task that was never queued.
     """
     ingestion_section = await config_service.get("ingestion")
     max_size_bytes = int(
@@ -169,6 +186,12 @@ async def upload_document(
         uploaded_by=current_user.id,
     )
     created = await document_repository.create(document)
+    try:
+        # Publishing is blocking network I/O, so keep it off the event loop.
+        await asyncio.to_thread(enqueue_processing, str(created.id))
+    except Exception:
+        logger.exception("Could not enqueue processing of document %s", created.id)
+        created = await document_repository.update_status(created.id, DocumentStatus.FAILED)
     return DocumentResponse.from_domain(created)
 
 

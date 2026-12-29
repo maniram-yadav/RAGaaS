@@ -34,10 +34,9 @@ background jobs (Celery + dead-letter queue) for ingestion resilience"):
   silently dropped, so a later story (or an operator) can inspect/replay it.
 
 Bootstrap config only — this module reads `Settings` directly, not
-`ConfigService`: Celery's default worker execution model is synchronous and
-there is no established async-to-sync bridge in this codebase to read the
-(Motor/async-backed) `system_config` document from inside a task or at
-worker startup.
+`ConfigService`: these values are needed synchronously, at import time. Task
+*bodies* that need async collaborators (`ConfigService`, repositories, ...)
+go through `app.workers.async_bridge.run_async`.
 """
 
 from __future__ import annotations
@@ -53,6 +52,10 @@ from app.core.settings import get_settings
 
 logger = logging.getLogger(__name__)
 
+#: Modules a worker imports at startup so their tasks are registered. A new
+#: domain task module is one new entry here.
+TASK_MODULES: tuple[str, ...] = ("app.workers.ingestion_tasks",)
+
 
 def build_celery_app() -> Celery:
     """Build a `Celery` app wired to `Settings.redis_url` for broker+backend.
@@ -63,7 +66,12 @@ def build_celery_app() -> Celery:
     `app.infrastructure.db.postgres.session`.
     """
     settings = get_settings()
-    app = Celery("ragaas", broker=settings.redis_url, backend=settings.redis_url)
+    app = Celery(
+        "ragaas",
+        broker=settings.redis_url,
+        backend=settings.redis_url,
+        include=TASK_MODULES,
+    )
     app.conf.update(
         task_default_retry_delay=settings.worker_task_retry_backoff_seconds,
         task_acks_late=True,

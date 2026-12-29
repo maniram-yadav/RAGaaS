@@ -20,7 +20,11 @@ kombu==5.4.2  # celery 5.4.0 only bounds this to <6, so it floated to 5.7.0, whi
                # connect with redis<6.1.0 (VersionMismatch); bump together with the redis pin
 langchain==0.3.1
 langchain-community==0.3.1
+langchain-text-splitters==0.3.8  # imported directly by TextProcessingPipeline (STORY-015); otherwise only
+                                  # a floating transitive dependency of langchain
 langchain-openai==0.2.1
+openai==1.109.1  # imported directly by OpenAIEmbeddingProvider (STORY-016); otherwise only a floating
+                 # transitive dependency of langchain-openai
 langchain-anthropic==0.2.1
 qdrant-client==1.11.2
 pgvector==0.3.4

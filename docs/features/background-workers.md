@@ -40,9 +40,8 @@ team's dev environment — production workers may override via CLI `-P`), `resul
 ## Config knobs
 
 Bootstrap-only — read once from `Settings` at worker process import time, **not** routed through
-`ConfigService`/`system_config` (Celery's default execution model is synchronous and there's no
-established async-to-sync bridge in this codebase to read the Motor-backed `system_config` document from
-inside a task or at worker startup; see `docs/reference/configuration.md`'s "Worker (Celery) config"
+`ConfigService`/`system_config` (they are needed synchronously, when tasks are declared at import time;
+task bodies can read `ConfigService` through STORY-015's `app.workers.async_bridge.run_async`; see `docs/reference/configuration.md`'s "Worker (Celery) config"
 section for the full rationale):
 
 - `REDIS_URL` — Celery broker + result backend (same variable STORY-006's token blacklist and rate
@@ -91,3 +90,5 @@ are clean on `app/workers/`.
 ## Story references
 
 - STORY-014 — Background worker infrastructure (Celery + Redis)
+- STORY-015 — added `TASK_MODULES` (task modules a worker imports at startup) and `run_async`; see
+  [chunking-pipeline.md](chunking-pipeline.md)

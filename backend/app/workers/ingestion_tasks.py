@@ -1,0 +1,94 @@
+"""Background document processing (STORY-015).
+
+`process_document` drives `Document.status`: `uploaded` -> `processing` ->
+`ready`. A transient failure leaves the document in `processing` while Celery
+retries; once the task fails for good it becomes `failed`.
+
+This module is the worker's composition root: it resolves the interfaces the
+pipeline needs through their factories, and never names a concrete backend.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+from uuid import UUID
+
+from app.core.config import get_config_service
+from app.core.repository_factory import get_repository_factory
+from app.core.storage_factory import get_storage_factory
+from app.domain.ingestion.entities import DocumentStatus
+from app.domain.ingestion.errors import DocumentNotFoundError, UnsupportedFileTypeError
+from app.domain.processing import (
+    ChunkingSettings,
+    InvalidChunkingConfigError,
+    TextProcessingPipeline,
+)
+from app.workers.async_bridge import run_async
+from app.workers.celery_app import RETRY_KWARGS, DeadLetterTask, celery_app
+
+logger = logging.getLogger(__name__)
+
+
+async def _build_pipeline() -> TextProcessingPipeline:
+    config_service = get_config_service()
+    # A stored `ingestion` section replaces the defaults wholesale, so one
+    # written before `chunking` existed (or a partial one) needs them back.
+    defaults = config_service.default_section("ingestion")["chunking"]
+    configured = (await config_service.get("ingestion")).get("chunking") or {}
+    return TextProcessingPipeline(
+        storage_service=await get_storage_factory().get_storage_service(),
+        chunking=ChunkingSettings.from_section({**defaults, **configured}),
+    )
+
+
+async def _process(document_id: UUID) -> None:
+    repository = await get_repository_factory().get_document_repository()
+    try:
+        document = await repository.update_status(document_id, DocumentStatus.PROCESSING)
+        pipeline = await _build_pipeline()
+        await pipeline.run(document)
+        await repository.update_status(document_id, DocumentStatus.READY)
+    except DocumentNotFoundError:
+        # Deleted while queued or mid-processing: nothing left to do.
+        logger.info("Document %s no longer exists, skipping processing", document_id)
+
+
+async def _mark_failed(document_id: UUID) -> None:
+    repository = await get_repository_factory().get_document_repository()
+    await repository.update_status(document_id, DocumentStatus.FAILED)
+
+
+class ProcessDocumentTask(DeadLetterTask):
+    """Marks the document `failed` when its processing fails terminally."""
+
+    def on_failure(
+        self,
+        exc: BaseException,
+        task_id: str,
+        args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        einfo: Any,
+    ) -> None:
+        """Dead-letter the task, then record the failure on the document."""
+        super().on_failure(exc, task_id, args, kwargs, einfo)
+        document_id = args[0] if args else kwargs.get("document_id")
+        try:
+            run_async(_mark_failed(UUID(document_id)))
+        except Exception:
+            logger.exception("Could not mark document %s as failed", document_id)
+
+
+@celery_app.task(
+    name="ingestion.process_document",
+    base=ProcessDocumentTask,
+    # Status lives on the document; nobody reads a task result, and tracking
+    # one would open a result-backend subscription per upload in the API.
+    ignore_result=True,
+    # Retrying can't fix these.
+    dont_autoretry_for=(UnsupportedFileTypeError, InvalidChunkingConfigError),
+    **RETRY_KWARGS,
+)
+def process_document(document_id: str) -> None:
+    """Extract, clean and chunk the document, updating its status throughout."""
+    run_async(_process(UUID(document_id)))
