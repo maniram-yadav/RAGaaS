@@ -2,18 +2,29 @@
 
 from app.domain.processing.chunking import ChunkingConfig, ChunkingSettings, DocumentChunk
 from app.domain.processing.embedding import IEmbeddingProvider, Vector
-from app.domain.processing.errors import EmbeddingProviderError, InvalidChunkingConfigError
+from app.domain.processing.errors import (
+    EmbeddingProviderError,
+    InvalidChunkingConfigError,
+    VectorDimensionMismatchError,
+    VectorStoreError,
+)
 from app.domain.processing.pipeline import BaseProcessingPipeline
 from app.domain.processing.text_pipeline import TextProcessingPipeline
+from app.domain.processing.vector_store import ChunkFilter, IVectorStore, ScoredChunk
 
 __all__ = [
     "BaseProcessingPipeline",
+    "ChunkFilter",
     "ChunkingConfig",
     "ChunkingSettings",
     "DocumentChunk",
     "EmbeddingProviderError",
     "IEmbeddingProvider",
+    "IVectorStore",
     "InvalidChunkingConfigError",
+    "ScoredChunk",
     "TextProcessingPipeline",
     "Vector",
+    "VectorDimensionMismatchError",
+    "VectorStoreError",
 ]

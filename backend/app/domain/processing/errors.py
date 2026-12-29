@@ -13,3 +13,27 @@ class EmbeddingProviderError(Exception):
     The message is safe to log or store: implementations must never include
     credentials or raw vendor error text.
     """
+
+
+class VectorStoreError(Exception):
+    """Raised when an `IVectorStore` request fails.
+
+    The message is safe to log or store: implementations must never include
+    credentials or document content.
+    """
+
+
+class VectorDimensionMismatchError(VectorStoreError):
+    """Raised when a vector's length differs from that of the stored vectors.
+
+    Usually means the embedding provider/model was changed without
+    re-embedding the stored documents. Retrying can't fix it.
+    """
+
+    def __init__(self, *, expected: int, actual: int) -> None:
+        super().__init__(
+            f"The vector store holds {expected}-dimensional vectors but got one with {actual} "
+            "dimensions. If the embedding model was changed, stored documents must be re-embedded."
+        )
+        self.expected = expected
+        self.actual = actual
