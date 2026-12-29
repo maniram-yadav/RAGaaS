@@ -191,7 +191,11 @@ async def upload_document(
         await asyncio.to_thread(enqueue_processing, str(created.id))
     except Exception:
         logger.exception("Could not enqueue processing of document %s", created.id)
-        created = await document_repository.update_status(created.id, DocumentStatus.FAILED)
+        created = await document_repository.update_status(
+            created.id,
+            DocumentStatus.FAILED,
+            error_reason="The document could not be queued for processing",
+        )
     return DocumentResponse.from_domain(created)
 
 

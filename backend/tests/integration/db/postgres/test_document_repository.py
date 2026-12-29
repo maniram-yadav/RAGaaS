@@ -123,6 +123,23 @@ async def test_update_status_round_trip(
 
 
 @pytest.mark.asyncio
+async def test_error_reason_is_stored_and_cleared_by_the_next_status(
+    repo: PostgresDocumentRepository, uploader_id: object
+) -> None:
+    created = await repo.create(_make_document(uploader_id))
+    assert created.error_reason is None
+
+    await repo.update_status(created.id, DocumentStatus.FAILED, error_reason="embedding failed")
+    failed = await repo.get_by_id(created.id)
+    await repo.update_status(created.id, DocumentStatus.PROCESSING)
+    retried = await repo.get_by_id(created.id)
+
+    assert failed is not None and retried is not None
+    assert (failed.status, failed.error_reason) == (DocumentStatus.FAILED, "embedding failed")
+    assert (retried.status, retried.error_reason) == (DocumentStatus.PROCESSING, None)
+
+
+@pytest.mark.asyncio
 async def test_update_status_missing_document_raises(repo: PostgresDocumentRepository) -> None:
     with pytest.raises(DocumentNotFoundError):
         await repo.update_status(uuid4(), DocumentStatus.READY)

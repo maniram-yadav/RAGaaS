@@ -4,8 +4,8 @@
 
 Turns text into vectors, and stores and searches those vectors, behind two separate swappable interfaces.
 This implements the embed and upsert steps of plan §4.2 and the Interface Segregation row of plan §5. OpenAI
-is the first embedding provider and Qdrant the first vector store. **Nothing calls either yet:** STORY-018
-connects them to the chunking pipeline.
+is the first embedding provider and Qdrant the first vector store. The
+[chunking pipeline](chunking-pipeline.md) uses both to store every processed document.
 
 ## Interfaces / contracts
 
@@ -53,7 +53,7 @@ connects them to the chunking pipeline.
 - The collection is created on the first upsert, sized to that vector. Before that, searches return nothing
   and deletes do nothing.
 - Upserting a chunk again overwrites it. If a reprocessed document yields *fewer* chunks, the old extra ones
-  stay until `delete` is called for that document.
+  stay until `delete` is called for that document. The chunking pipeline does so before every upsert.
 - The Qdrant client is shared per process and must be used from one event loop, like the Postgres pool.
 
 ## Config knobs
@@ -99,3 +99,4 @@ pytest tests/integration/vectorstore -q
 
 - STORY-016 — `IEmbeddingProvider`, `OpenAIEmbeddingProvider`, `EmbeddingProviderFactory`.
 - STORY-017 — `IVectorStore`, `QdrantVectorStore`, `VectorStoreFactory`.
+- STORY-018 — first use of both, by `TextProcessingPipeline`.

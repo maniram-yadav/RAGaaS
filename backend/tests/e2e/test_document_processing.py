@@ -1,4 +1,4 @@
-"""End-to-end upload -> background processing flow (STORY-015).
+"""End-to-end upload -> background processing flow.
 
 Real FastAPI endpoint, real `LocalFsStorage`, and a real embedded Celery
 worker, joined by Kombu's in-memory broker so no external service is needed.
@@ -36,7 +36,7 @@ from app.infrastructure.storage.local import LocalFsStorage
 from app.main import app
 from app.workers import celery_app as celery_app_module
 from app.workers import ingestion_tasks
-from tests.fakes import InMemoryDocumentRepository
+from tests.fakes import FakeEmbeddingProvider, InMemoryDocumentRepository, InMemoryVectorStore
 
 FIXTURES_DIR = (
     Path(__file__).parents[1] / "unit" / "domain" / "ingestion" / "loaders" / "fixtures"
@@ -132,6 +132,17 @@ async def test_uploads_are_processed_to_ready_by_a_worker(
             get_storage_service=AsyncMock(return_value=LocalFsStorage(tmp_path))
         ),
     )
+    vector_store = InMemoryVectorStore()
+    monkeypatch.setattr(
+        ingestion_tasks,
+        "get_embedding_provider_factory",
+        lambda: SimpleNamespace(get=AsyncMock(return_value=FakeEmbeddingProvider())),
+    )
+    monkeypatch.setattr(
+        ingestion_tasks,
+        "get_vector_store_factory",
+        lambda: SimpleNamespace(get=AsyncMock(return_value=vector_store)),
+    )
 
     with start_worker(in_memory_celery, perform_ping_check=False):
         for filename in ("sample.txt", "sample.pdf", "sample.docx"):
@@ -144,6 +155,7 @@ async def test_uploads_are_processed_to_ready_by_a_worker(
                 DocumentStatus.PROCESSING,
                 DocumentStatus.READY,
             ]
+            assert vector_store.chunks_of(UUID(body["id"]))
 
 
 async def test_upload_queues_the_document_exactly_once(client: AsyncClient) -> None:
@@ -165,7 +177,9 @@ async def test_a_rejected_upload_queues_nothing(client: AsyncClient) -> None:
     assert queued == []
 
 
-async def test_an_unreachable_broker_marks_the_document_failed(client: AsyncClient) -> None:
+async def test_an_unreachable_broker_marks_the_document_failed(
+    client: AsyncClient, repository: InMemoryDocumentRepository
+) -> None:
     def _unreachable(document_id: str) -> None:
         raise ConnectionError("broker down")
 
@@ -176,3 +190,6 @@ async def test_an_unreachable_broker_marks_the_document_failed(client: AsyncClie
     assert body["status"] == "failed"
     response = await client.get(f"/api/documents/{body['id']}")
     assert response.json()["status"] == "failed"
+    stored = await repository.get_by_id(UUID(body["id"]))
+    assert stored is not None
+    assert stored.error_reason == "The document could not be queued for processing"

@@ -32,6 +32,7 @@ def _to_entity(row: DocumentModel) -> Document:
         storage_uri=row.storage_uri,
         schema_json=row.schema_json,
         status=DocumentStatus(row.status),
+        error_reason=row.error_reason,
         uploaded_by=row.uploaded_by,
         created_at=row.created_at,
     )
@@ -53,6 +54,7 @@ class PostgresDocumentRepository(IDocumentRepository):
                 storage_uri=document.storage_uri,
                 schema_json=document.schema_json,
                 status=DocumentStatus(document.status).value,
+                error_reason=document.error_reason,
                 uploaded_by=document.uploaded_by,
             )
             session.add(row)
@@ -74,12 +76,15 @@ class PostgresDocumentRepository(IDocumentRepository):
             )
             return [_to_entity(row) for row in result.scalars().all()]
 
-    async def update_status(self, document_id: UUID, status: DocumentStatus) -> Document:
+    async def update_status(
+        self, document_id: UUID, status: DocumentStatus, error_reason: str | None = None
+    ) -> Document:
         async with self._sessionmaker() as session:
             row = await session.get(DocumentModel, document_id)
             if row is None:
                 raise DocumentNotFoundError(document_id)
             row.status = DocumentStatus(status).value
+            row.error_reason = error_reason
             await session.commit()
             await session.refresh(row)
             return _to_entity(row)

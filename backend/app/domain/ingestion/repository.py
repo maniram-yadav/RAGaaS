@@ -39,8 +39,13 @@ class IDocumentRepository(ABC):
         """
 
     @abstractmethod
-    async def update_status(self, document_id: UUID, status: DocumentStatus) -> Document:
+    async def update_status(
+        self, document_id: UUID, status: DocumentStatus, error_reason: str | None = None
+    ) -> Document:
         """Update `document_id`'s status and return the stored entity.
+
+        `error_reason` replaces the stored one, so omitting it clears the
+        reason of an earlier failure.
 
         Raises:
             app.domain.ingestion.errors.DocumentNotFoundError: if

@@ -1,4 +1,4 @@
-"""Unit tests for `BaseProcessingPipeline`/`TextProcessingPipeline` (STORY-015).
+"""Unit tests for `BaseProcessingPipeline`/`TextProcessingPipeline`.
 
 Loader fixtures are the ones the loader tests already use.
 """
@@ -6,7 +6,7 @@ Loader fixtures are the ones the loader tests already use.
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, call
 from uuid import uuid4
 
 import pytest
@@ -19,9 +19,13 @@ from app.domain.processing import (
     ChunkingConfig,
     ChunkingSettings,
     DocumentChunk,
+    EmbeddingProviderError,
+    IEmbeddingProvider,
+    IVectorStore,
     TextProcessingPipeline,
 )
 from app.domain.storage.service import IStorageService
+from tests.fakes import FakeEmbeddingProvider, InMemoryVectorStore
 
 FIXTURES_DIR = Path(__file__).parents[1] / "ingestion" / "loaders" / "fixtures"
 
@@ -42,12 +46,25 @@ def _storage(content: bytes) -> AsyncMock:
     return storage
 
 
+def _pipeline(
+    content: bytes,
+    chunking: ChunkingSettings,
+    *,
+    embedding_provider: IEmbeddingProvider | None = None,
+    vector_store: IVectorStore | None = None,
+) -> TextProcessingPipeline:
+    return TextProcessingPipeline(
+        _storage(content),
+        chunking,
+        embedding_provider or FakeEmbeddingProvider(),
+        vector_store or InMemoryVectorStore(),
+    )
+
+
 async def _chunk(
     filename: str, content: bytes, *, size: int, overlap: int
 ) -> list[DocumentChunk]:
-    pipeline = TextProcessingPipeline(
-        _storage(content), ChunkingSettings(ChunkingConfig(size, overlap))
-    )
+    pipeline = _pipeline(content, ChunkingSettings(ChunkingConfig(size, overlap)))
     return await pipeline.run(_document(filename))
 
 
@@ -122,9 +139,9 @@ async def test_chunk_size_is_tunable_per_document_type() -> None:
         default=ChunkingConfig(1000, 0), by_file_type={"txt": ChunkingConfig(5, 0)}
     )
 
-    tuned = await TextProcessingPipeline(_storage(b"abcdefghij"), settings).run(_document("a.txt"))
+    tuned = await _pipeline(b"abcdefghij", settings).run(_document("a.txt"))
     pdf = (FIXTURES_DIR / "sample.pdf").read_bytes()
-    default = await TextProcessingPipeline(_storage(pdf), settings).run(_document("a.pdf"))
+    default = await _pipeline(pdf, settings).run(_document("a.pdf"))
 
     assert [chunk.content for chunk in tuned] == ["abcde", "fghij"]
     assert [chunk.content for chunk in default] == ["Page one content.", "Page two content."]
@@ -172,7 +189,7 @@ def test_page_numbers_survive_a_form_feed_inside_a_page() -> None:
         content="one\fmore\ftwo",
         metadata={"pages": [{"page": 1, "char_count": 8}, {"page": 2, "char_count": 3}]},
     )
-    pipeline = TextProcessingPipeline(_storage(b""), ChunkingSettings(ChunkingConfig(100, 0)))
+    pipeline = _pipeline(b"", ChunkingSettings(ChunkingConfig(100, 0)))
 
     chunks = pipeline.transform(_document("a.pdf"), raw)
 
@@ -181,3 +198,72 @@ def test_page_numbers_survive_a_form_feed_inside_a_page() -> None:
 
 async def test_a_document_without_text_yields_no_chunks() -> None:
     assert await _chunk("blank.txt", b" \n ", size=100, overlap=10) == []
+
+
+# --- load(): embed + upsert --------------------------------------------------
+
+TEN_CHARS_PER_CHUNK = ChunkingSettings(ChunkingConfig(10, 0))
+
+
+async def test_every_chunk_is_stored_with_the_vector_of_its_own_text() -> None:
+    store, provider = InMemoryVectorStore(), FakeEmbeddingProvider()
+    document = _document("a.txt")
+    pipeline = _pipeline(b"0123456789abcdefghijXYZ", TEN_CHARS_PER_CHUNK, vector_store=store)
+
+    chunks = await pipeline.run(document)
+
+    assert [chunk.content for chunk in chunks] == ["0123456789", "abcdefghij", "XYZ"]
+    assert store.stored == {
+        chunk.id: (chunk, await provider.embed_query(chunk.content)) for chunk in chunks
+    }
+
+
+async def test_reprocessing_a_shorter_version_leaves_no_stale_chunks() -> None:
+    store = InMemoryVectorStore()
+    document, neighbour = _document("a.txt"), _document("b.txt")
+    for each in (document, neighbour):
+        await _pipeline(b"0123456789abcdefghij", TEN_CHARS_PER_CHUNK, vector_store=store).run(each)
+
+    await _pipeline(b"new", TEN_CHARS_PER_CHUNK, vector_store=store).run(document)
+
+    assert [chunk.content for chunk in store.chunks_of(document.id)] == ["new"]
+    assert len(store.chunks_of(neighbour.id)) == 2
+
+
+async def test_a_document_that_became_empty_loses_its_old_chunks_without_embedding() -> None:
+    store = InMemoryVectorStore()
+    document = _document("a.txt")
+    await _pipeline(b"old text", TEN_CHARS_PER_CHUNK, vector_store=store).run(document)
+    provider = AsyncMock(spec=IEmbeddingProvider)
+
+    await _pipeline(
+        b" ", TEN_CHARS_PER_CHUNK, embedding_provider=provider, vector_store=store
+    ).run(document)
+
+    assert store.stored == {}
+    provider.embed_documents.assert_not_awaited()
+
+
+async def test_an_embedding_failure_propagates_and_keeps_the_stored_chunks() -> None:
+    store = InMemoryVectorStore()
+    document = _document("a.txt")
+    await _pipeline(b"old text", TEN_CHARS_PER_CHUNK, vector_store=store).run(document)
+    provider = AsyncMock(spec=IEmbeddingProvider)
+    provider.embed_documents.side_effect = EmbeddingProviderError("rate limited")
+
+    with pytest.raises(EmbeddingProviderError):
+        await _pipeline(
+            b"new text", TEN_CHARS_PER_CHUNK, embedding_provider=provider, vector_store=store
+        ).run(document)
+
+    assert [chunk.content for chunk in store.chunks_of(document.id)] == ["old text"]
+
+
+async def test_old_chunks_are_deleted_within_the_documents_org_before_storing_new_ones() -> None:
+    store = AsyncMock(spec=IVectorStore)
+    document = _document("a.txt")
+
+    chunks = await _pipeline(b"new", TEN_CHARS_PER_CHUNK, vector_store=store).run(document)
+
+    vectors = await FakeEmbeddingProvider().embed_documents(["new"])
+    assert store.mock_calls == [call.delete(document.id, "org-1"), call.upsert(chunks, vectors)]

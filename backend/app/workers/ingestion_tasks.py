@@ -1,8 +1,8 @@
-"""Background document processing (STORY-015).
+"""Background document processing.
 
 `process_document` drives `Document.status`: `uploaded` -> `processing` ->
 `ready`. A transient failure leaves the document in `processing` while Celery
-retries; once the task fails for good it becomes `failed`.
+retries; once the task fails for good it becomes `failed`, with an `error_reason`.
 
 This module is the worker's composition root: it resolves the interfaces the
 pipeline needs through their factories, and never names a concrete backend.
@@ -15,19 +15,32 @@ from typing import Any
 from uuid import UUID
 
 from app.core.config import get_config_service
+from app.core.embedding_provider_factory import get_embedding_provider_factory
 from app.core.repository_factory import get_repository_factory
 from app.core.storage_factory import get_storage_factory
+from app.core.vector_store_factory import get_vector_store_factory
 from app.domain.ingestion.entities import DocumentStatus
 from app.domain.ingestion.errors import DocumentNotFoundError, UnsupportedFileTypeError
 from app.domain.processing import (
     ChunkingSettings,
+    EmbeddingProviderError,
     InvalidChunkingConfigError,
     TextProcessingPipeline,
+    VectorDimensionMismatchError,
+    VectorStoreError,
 )
 from app.workers.async_bridge import run_async
 from app.workers.celery_app import RETRY_KWARGS, DeadLetterTask, celery_app
 
 logger = logging.getLogger(__name__)
+
+#: Errors whose message never holds credentials or document content.
+_SAFE_TO_STORE: tuple[type[Exception], ...] = (
+    EmbeddingProviderError,
+    InvalidChunkingConfigError,
+    UnsupportedFileTypeError,
+    VectorStoreError,
+)
 
 
 async def _build_pipeline() -> TextProcessingPipeline:
@@ -39,6 +52,8 @@ async def _build_pipeline() -> TextProcessingPipeline:
     return TextProcessingPipeline(
         storage_service=await get_storage_factory().get_storage_service(),
         chunking=ChunkingSettings.from_section({**defaults, **configured}),
+        embedding_provider=await get_embedding_provider_factory().get(),
+        vector_store=await get_vector_store_factory().get(),
     )
 
 
@@ -54,9 +69,20 @@ async def _process(document_id: UUID) -> None:
         logger.info("Document %s no longer exists, skipping processing", document_id)
 
 
-async def _mark_failed(document_id: UUID) -> None:
+def _error_reason(exc: BaseException) -> str:
+    """Describe `exc` for storage on the document.
+
+    Any other error's message could quote a connection string or the
+    document, so only its type is kept; the worker log has the details.
+    """
+    if isinstance(exc, _SAFE_TO_STORE):
+        return str(exc)
+    return f"Unexpected error during processing ({type(exc).__name__})"
+
+
+async def _mark_failed(document_id: UUID, error_reason: str) -> None:
     repository = await get_repository_factory().get_document_repository()
-    await repository.update_status(document_id, DocumentStatus.FAILED)
+    await repository.update_status(document_id, DocumentStatus.FAILED, error_reason=error_reason)
 
 
 class ProcessDocumentTask(DeadLetterTask):
@@ -74,7 +100,7 @@ class ProcessDocumentTask(DeadLetterTask):
         super().on_failure(exc, task_id, args, kwargs, einfo)
         document_id = args[0] if args else kwargs.get("document_id")
         try:
-            run_async(_mark_failed(UUID(document_id)))
+            run_async(_mark_failed(UUID(document_id), _error_reason(exc)))
         except Exception:
             logger.exception("Could not mark document %s as failed", document_id)
 
@@ -86,9 +112,13 @@ class ProcessDocumentTask(DeadLetterTask):
     # one would open a result-backend subscription per upload in the API.
     ignore_result=True,
     # Retrying can't fix these.
-    dont_autoretry_for=(UnsupportedFileTypeError, InvalidChunkingConfigError),
+    dont_autoretry_for=(
+        UnsupportedFileTypeError,
+        InvalidChunkingConfigError,
+        VectorDimensionMismatchError,
+    ),
     **RETRY_KWARGS,
 )
 def process_document(document_id: str) -> None:
-    """Extract, clean and chunk the document, updating its status throughout."""
+    """Chunk, embed and store the document, updating its status throughout."""
     run_async(_process(UUID(document_id)))
