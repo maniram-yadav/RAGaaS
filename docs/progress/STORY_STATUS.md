@@ -69,7 +69,7 @@ Format: `- [ ] STORY-NNN — Title — depends: ... — owner: agent-name — no
 
 ## Phase 4 — Multi-provider Configurability
 
-- [ ] STORY-045 — MongoDB repository implementations (Motor) — depends: STORY-004, STORY-009, STORY-022, STORY-027 — owner: platform-core-engineer — note:
+- [ ] STORY-045 — MongoDB repository implementations (Motor) — depends: STORY-004, STORY-009, STORY-022, STORY-027, STORY-029 — owner: platform-core-engineer — note:
 - [ ] STORY-046 — S3Storage implementation — depends: STORY-005 — owner: platform-core-engineer — note:
 - [ ] STORY-047 — GcsStorage + AzureBlobStorage implementations — depends: STORY-005 — owner: platform-core-engineer — note:
 - [ ] STORY-048 — Additional ILLMProvider implementations — depends: STORY-019 — owner: retrieval-generation-engineer — note:
