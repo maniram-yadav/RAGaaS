@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 import math
-import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 
@@ -28,6 +27,7 @@ from app.domain.processing.column_selection import (
 )
 from app.domain.processing.embedding import IEmbeddingProvider, Vector
 from app.domain.processing.errors import EmbeddingProviderError
+from app.domain.processing.question_words import ROW_WORDS, Word, question_words, stems_of
 from app.domain.processing.tabular_store import AggregateFunction, Aggregation
 
 logger = logging.getLogger(__name__)
@@ -46,15 +46,6 @@ _AMBIGUOUS = 0.5
 _NUMERIC_DTYPES = {"integer", "float"}
 _MAX_EMBEDDED_NAME = 200
 
-# None of these may restrict or change what is asked for. "not", "over", "last",
-# "who" and "may" (the month), for example, are left out on purpose.
-_FILLER_WORDS = frozenset(
-    "a all an and any are as at be been by calculate can compute could did display do does each "
-    "every find for from get give had has have i in is it its list me my of on or our per please "
-    "show tell that the their there these this those to us was we were what which with would you "
-    "column columns data document file sheet spreadsheet table".split()
-)
-_ROW_WORDS = frozenset({"row", "rows", "record", "records", "entry", "entries"})
 #: Words asking for what a text says. They only affect the answer mode.
 _DESCRIPTIVE_WORDS = frozenset(
     "about complain complains describe describes discuss discusses mention mentions say "
@@ -73,18 +64,6 @@ _AGGREGATE_PHRASES: tuple[tuple[tuple[str, ...], AggregateFunction], ...] = (
     (("mean",), AggregateFunction.AVG),
 )
 _AGGREGATE_WORDS = {phrase[0] for phrase, _ in _AGGREGATE_PHRASES if len(phrase) == 1}
-
-_POSSESSIVE = re.compile(r"['’]s\b", re.IGNORECASE)
-_CAMEL_CASE = re.compile(r"(?<=[a-z])(?=[A-Z])")
-# Comparison signs are kept as words, as they are conditions too.
-_WORD = re.compile(r"[^\W_]+|[<>≤≥≠]|!=")
-
-
-@dataclass(frozen=True, slots=True)
-class _Word:
-    text: str
-    stem: str
-    is_filler: bool
 
 
 @dataclass(slots=True)
@@ -127,7 +106,7 @@ class EmbeddingMatchColumnSelector(ColumnSelectionStrategy):
     ) -> ColumnSelection | None:
         if not profiles:
             return None
-        words = _question_words(question)
+        words = question_words(question)
         tables = group_by_table(profiles)
         matches = [_match_table(words, name, columns) for name, columns in tables.items()]
         unexplained = [
@@ -182,19 +161,19 @@ class EmbeddingMatchColumnSelector(ColumnSelectionStrategy):
 
 
 def _match_table(
-    words: Sequence[_Word],
+    words: Sequence[Word],
     table_name: str | None,
     profiles: Sequence[TabularColumnProfile],
     similarities: Mapping[tuple[str | None, str], float] | None = None,
 ) -> _TableMatch:
     match = _TableMatch(table_name)
-    table_stems = _stems(table_name or "")
-    names = {profile.column_name: _stems(profile.column_name) for profile in profiles}
+    table_stems = stems_of(table_name or "")
+    names = {profile.column_name: stems_of(profile.column_name) for profile in profiles}
     named_table_at = _match_whole_names(match, words, table_stems, names, profiles)
     functions = _find_functions(match, words)
 
     related = {
-        profile.column_name: {*names[profile.column_name], *_stems(profile.description)}
+        profile.column_name: {*names[profile.column_name], *stems_of(profile.description)}
         for profile in profiles
     }
     question_stems = {word.stem for word in words if not word.is_filler}
@@ -229,7 +208,7 @@ def _match_table(
 
 def _match_whole_names(
     match: _TableMatch,
-    words: Sequence[_Word],
+    words: Sequence[Word],
     table_stems: tuple[str, ...],
     names: Mapping[str, tuple[str, ...]],
     profiles: Sequence[TabularColumnProfile],
@@ -242,8 +221,8 @@ def _match_whole_names(
     for profile in profiles:
         for value in profile.sample_values:
             # A "Total" row in the data must not make "total" a value.
-            if isinstance(value, str) and not _AGGREGATE_WORDS.issuperset(_stems(value)):
-                values.setdefault(_stems(value), []).append(profile.column_name)
+            if isinstance(value, str) and not _AGGREGATE_WORDS.issuperset(stems_of(value)):
+                values.setdefault(stems_of(value), []).append(profile.column_name)
 
     named_table_at: set[int] = set()
     for length in range(len(words), 0, -1):
@@ -280,7 +259,7 @@ def _add(
 
 
 def _find_functions(
-    match: _TableMatch, words: Sequence[_Word]
+    match: _TableMatch, words: Sequence[Word]
 ) -> dict[int, AggregateFunction]:
     """Return the function each aggregate word stands for, by position.
 
@@ -308,7 +287,7 @@ def _find_functions(
 
 def _set_aggregation(
     match: _TableMatch,
-    words: Sequence[_Word],
+    words: Sequence[Word],
     functions: Mapping[int, AggregateFunction],
     named_table_at: set[int],
     profiles: Sequence[TabularColumnProfile],
@@ -335,7 +314,7 @@ def _set_aggregation(
             (i for i in range(last + 1, len(words)) if not words[i].is_filler), None
         )
         counts_rows = (
-            counted is None or counted in named_table_at or words[counted].text in _ROW_WORDS
+            counted is None or counted in named_table_at or words[counted].text in ROW_WORDS
         )
         match.is_ambiguous |= not counts_rows
         match.aggregation = Aggregation(AggregateFunction.COUNT)
@@ -346,40 +325,8 @@ def _set_aggregation(
         match.is_ambiguous = True
 
 
-def _needs_no_match(word: _Word) -> bool:
-    return word.is_filler or word.text in _ROW_WORDS or word.text in _DESCRIPTIVE_WORDS
-
-
-def _question_words(question: str) -> list[_Word]:
-    return [
-        _Word(
-            text=word.casefold(),
-            stem=_stem(word.casefold()),
-            # "US", "IT" and "grade A" are not filler, unlike "us", "it" and "a".
-            is_filler=word.casefold() in _FILLER_WORDS and (index == 0 or word.islower()),
-        )
-        for index, word in enumerate(_split(question))
-    ]
-
-
-def _stems(text: str) -> tuple[str, ...]:
-    return tuple(_stem(word.casefold()) for word in _split(text))
-
-
-def _split(text: str) -> list[str]:
-    words: list[str] = _WORD.findall(_CAMEL_CASE.sub(" ", _POSSESSIVE.sub("", text)))
-    return words
-
-
-def _stem(word: str) -> str:
-    """Remove a plural ending. Both sides are stemmed, so it needn't be a real word."""
-    if len(word) > 4 and word.endswith("ies"):
-        return word[:-3] + "y"
-    if word.endswith("sses"):
-        return word[:-2]
-    if len(word) > 3 and word.endswith("s") and not word.endswith(("ss", "us", "is")):
-        return word[:-1]
-    return word
+def _needs_no_match(word: Word) -> bool:
+    return word.is_filler or word.text in ROW_WORDS or word.text in _DESCRIPTIVE_WORDS
 
 
 def _similarity(left: Vector, right: Vector) -> float:

@@ -55,3 +55,12 @@ class ColumnSelectionError(Exception):
 
     The message is safe to log: it holds neither the question nor an LLM's answer.
     """
+
+
+class TabularAnswerError(Exception):
+    """Raised when a `TabularAnswerer` can't work on a question, e.g. in an LLM outage.
+
+    A question that was understood but can't be answered is not an error, see
+    `TabularAnswer.unresolved`. The message is safe to log: it holds neither the
+    question nor an LLM's answer.
+    """

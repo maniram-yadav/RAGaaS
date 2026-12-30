@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import operator
 import re
 from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -24,9 +26,11 @@ from app.domain.ingestion.entities import Document, DocumentStatus
 from app.domain.ingestion.errors import DocumentNotFoundError
 from app.domain.ingestion.repository import IDocumentRepository
 from app.domain.processing import (
+    AggregateFunction,
     Aggregation,
     ChunkFilter,
     DocumentChunk,
+    FilterOperator,
     IEmbeddingProvider,
     ITabularProfileRepository,
     ITabularStore,
@@ -119,7 +123,7 @@ class InMemoryTabularProfileRepository(ITabularProfileRepository):
 
 
 class InMemoryTabularStore(ITabularStore):
-    """`ITabularStore` checking documents against `documents`; it can't filter or aggregate."""
+    """`ITabularStore` checking documents against `documents`."""
 
     def __init__(self, documents: IDocumentRepository) -> None:
         self._documents = documents
@@ -149,12 +153,50 @@ class InMemoryTabularStore(ITabularStore):
         filters: Sequence[RowFilter] = (),
         aggregation: Aggregation | None = None,
     ) -> list[dict[str, Any]]:
-        if filters or aggregation is not None:
-            raise NotImplementedError
         document = await self._documents.get_by_id(document_id)
-        if document is None or document.org_id != org_id:
-            return []
-        return list(self._rows.get((document_id, table_name), []))
+        rows = (
+            self._rows.get((document_id, table_name), [])
+            if document is not None and document.org_id == org_id
+            else []
+        )
+        rows = [row for row in rows if all(_matches(row, f) for f in filters)]
+        if aggregation is None:
+            return [dict(row) for row in rows]
+        function, column = aggregation.function, aggregation.column
+        cells = [row.get(column) for row in rows] if column is not None else rows
+        if function is AggregateFunction.COUNT:
+            return [{"count": sum(cell is not None for cell in cells)}]
+        numbers = [cell for cell in cells if _kind(cell) == "number"]
+        total = float(sum(Decimal(str(number)) for number in numbers)) if numbers else None
+        if function is AggregateFunction.AVG and total is not None:
+            total /= len(numbers)
+        return [{function.value: total}]
+
+
+def _kind(value: Any) -> str:
+    if isinstance(value, bool) or value is None:
+        return str(type(value))
+    return "number" if isinstance(value, int | float) else "text"
+
+
+def _matches(row: Mapping[str, Any], row_filter: RowFilter) -> bool:
+    cell, value = row.get(row_filter.column), row_filter.value
+    is_equal = _kind(cell) == _kind(value) and cell == value
+    if row_filter.operator is FilterOperator.EQ:
+        return is_equal
+    if row_filter.operator is FilterOperator.NE:
+        return not is_equal
+    if _kind(cell) != _kind(value):
+        return False
+    return bool(getattr(operator, _OPERATOR_NAMES[row_filter.operator])(cell, value))
+
+
+_OPERATOR_NAMES = {
+    FilterOperator.LT: "lt",
+    FilterOperator.LTE: "le",
+    FilterOperator.GT: "gt",
+    FilterOperator.GTE: "ge",
+}
 
 
 class InMemoryConversationRepository(IConversationRepository):
@@ -328,6 +370,50 @@ class ColumnChoosingLLM(ILLMProvider):
                     "aggregation": function,
                     "aggregation_column": column and numbers[column],
                     "sure": True,
+                }
+            )
+        )
+
+
+class ConditionReadingLLM(ILLMProvider):
+    """Answers a filter extraction prompt with `replies`, one per call.
+
+    A reply is a dict (`conditions` as `(text, column name, operator, value)`,
+    `unsupported` texts, `irrelevant` words), a raw string, or an error to raise.
+    It looks column numbers up in the prompt, so a wrong prompt gives a wrong answer.
+    """
+
+    def __init__(self, *replies: dict[str, Any] | str | Exception) -> None:
+        self.replies = list(replies)
+        self.prompts: list[str] = []
+
+    async def generate(
+        self, prompt: str, *, temperature: float | None = None, max_tokens: int | None = None
+    ) -> LLMResponse:
+        self.prompts.append(prompt)
+        if not self.replies:
+            raise AssertionError("The LLM must not be asked")
+        reply = self.replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        if isinstance(reply, str):
+            return LLMResponse(reply)
+        numbers = {
+            json.loads(line)["name"]: int(number)
+            for number, line in re.findall(r"^(\d+)\. (\{.+\})$", prompt, re.MULTILINE)
+        }
+        return LLMResponse(
+            json.dumps(
+                {
+                    "conditions": [
+                        {"text": t, "column": numbers[c], "operator": o, "value": v}
+                        for t, c, o, v in reply.get("conditions", [])
+                    ],
+                    "unsupported": [
+                        {"text": text, "reason": "Not possible."}
+                        for text in reply.get("unsupported", [])
+                    ],
+                    "irrelevant": reply.get("irrelevant", []),
                 }
             )
         )
