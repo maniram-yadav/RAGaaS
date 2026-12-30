@@ -33,6 +33,9 @@ class _FakeStore(IVectorStore):
     async def delete(self, doc_id: UUID, org_id: str) -> None:
         return None
 
+    async def list_documents(self, org_id: str) -> dict[UUID, str]:
+        return {}
+
 
 class _FakeCollection:
     """A `system_config` collection holding one document."""

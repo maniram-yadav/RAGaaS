@@ -27,9 +27,10 @@ semantic part of plan §4.3. The [generation chain](generation-chain.md) of the
   same vector length goes undetected.
 - There is no retriever factory yet; callers build `SemanticRetriever` from the embedding and vector store
   factories.
-- **Chunks of deleted documents are still found**, because deleting a document does not delete its vectors yet
-  (see [chunking pipeline](chunking-pipeline.md)). The chat endpoint exposes this to users: answers can still
-  quote a deleted document.
+- The retriever returns whatever the vector store holds; it doesn't check that the document still exists.
+  [Deleting a document](document-upload.md#deleting-a-document) removes its vectors. Those of documents deleted before
+  that was fixed are still found until the
+  [cleanup](document-upload.md#cleaning-up-vectors-of-deleted-documents) is run.
 
 ## Config knobs
 

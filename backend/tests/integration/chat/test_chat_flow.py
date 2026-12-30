@@ -34,6 +34,7 @@ from app.domain.users.entities import User
 from app.infrastructure.auth.redis_token_blacklist import RedisTokenBlacklist
 from app.infrastructure.db.postgres.user_repository import PostgresUserRepository
 from app.main import app
+from app.maintenance.orphaned_vectors import clean_up
 from app.workers import ingestion_tasks
 from tests.fakes import FakeEmbeddingProvider
 
@@ -203,6 +204,90 @@ async def test_colleagues_share_documents_but_not_conversations_and_other_orgs_n
         assert conversation_id not in [c["id"] for c in listed]
     history = await client.get(f"/api/conversations/{conversation_id}", headers=alice)
     assert len(history.json()["messages"]) == 2
+
+
+async def _ask(client: AsyncClient, headers: dict[str, str]) -> dict[str, Any]:
+    response = await client.post("/api/chat/message", headers=headers, json={"message": QUESTION})
+    assert response.status_code == 201, response.text
+    return dict(response.json()["message"])
+
+
+async def test_a_deleted_document_is_no_longer_retrieved_or_cited(
+    client: AsyncClient, user_repository: PostgresUserRepository, llm: FakeLLM
+) -> None:
+    headers = await _login(user_repository, f"org-{uuid4()}")
+    document = await _upload(client, headers, FACT)
+    before = await _ask(client, headers)
+    assert [source["document_id"] for source in before["sources"]] == [document["id"]]
+    assert FACT in llm.prompts[-1]
+    url = f"/api/documents/{document['id']}"
+
+    assert (await client.delete(url, headers=headers)).status_code == 204
+
+    after = await _ask(client, headers)
+    assert after["sources"] == []
+    assert "kettle.txt" not in after["content_markdown"]
+    assert FACT not in llm.prompts[-1]
+    assert (await client.get(url, headers=headers)).status_code == 404
+
+
+async def test_a_document_deleted_while_processing_is_not_retrieved(
+    monkeypatch: pytest.MonkeyPatch,
+    client: AsyncClient,
+    user_repository: PostgresUserRepository,
+    llm: FakeLLM,
+) -> None:
+    org_id = f"org-{uuid4()}"
+    headers = await _login(user_repository, org_id)
+    response = await client.post(
+        "/api/documents/upload", headers=headers, files={"file": ("kettle.txt", FACT.encode())}
+    )
+    document_id = UUID(response.json()["id"])
+    embed_documents = FakeEmbeddingProvider.embed_documents
+    deletions: list[int] = []
+
+    async def _delete_then_embed(
+        self: FakeEmbeddingProvider, texts: list[str]
+    ) -> list[list[float]]:
+        deleted = await client.delete(f"/api/documents/{document_id}", headers=headers)
+        deletions.append(deleted.status_code)
+        return await embed_documents(self, texts)
+
+    monkeypatch.setattr(FakeEmbeddingProvider, "embed_documents", _delete_then_embed)
+
+    await ingestion_tasks._process(document_id)
+
+    assert deletions == [204]
+    store = await ingestion_tasks.get_vector_store_factory().get()
+    assert await store.list_documents(org_id) == {}
+    assert (await _ask(client, headers))["sources"] == []
+
+
+async def test_cleanup_removes_vectors_left_by_earlier_deletes(
+    client: AsyncClient, user_repository: PostgresUserRepository
+) -> None:
+    org_id, other_org = f"org-{uuid4()}", f"org-{uuid4()}"
+    headers = await _login(user_repository, org_id)
+    others = await _login(user_repository, other_org)
+    orphan = UUID((await _upload(client, headers, FACT))["id"])
+    kept = UUID((await _upload(client, headers, "Unrelated."))["id"])
+    foreign = UUID((await _upload(client, others, FACT))["id"])
+    repository = await ingestion_tasks.get_repository_factory().get_document_repository()
+    store = await ingestion_tasks.get_vector_store_factory().get()
+    # What deleting used to do: the rows go, the vectors stay.
+    await repository.delete(orphan)
+    await repository.delete(foreign)
+
+    assert await clean_up(org_id, store, repository, delete=False) == {orphan: "kettle.txt"}
+    assert set(await store.list_documents(org_id)) == {orphan, kept}
+
+    await clean_up(org_id, store, repository, delete=True)
+
+    assert set(await store.list_documents(org_id)) == {kept}
+    assert set(await store.list_documents(other_org)) == {foreign}
+    sources = (await _ask(client, headers))["sources"]
+    assert [source["document_id"] for source in sources] == [str(kept)]
+    assert await clean_up(org_id, store, repository, delete=True) == {}
 
 
 async def test_a_failed_answer_keeps_the_question_and_can_be_retried(

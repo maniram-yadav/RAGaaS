@@ -157,6 +157,29 @@ async def test_search_and_delete_always_send_the_org_condition() -> None:
 
 
 @pytest.mark.asyncio
+async def test_list_documents_reads_every_page_of_one_org() -> None:
+    first, second = uuid4(), uuid4()
+    requests: list[dict[str, object]] = []
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        doc_id, source, following = (
+            (first, "a.txt", 7) if len(requests) == 1 else (second, "b.txt", None)
+        )
+        point = {"id": 1, "payload": {"doc_id": str(doc_id), "source": source}}
+        return httpx.Response(
+            200, json={"result": {"points": [point], "next_page_offset": following}}
+        )
+
+    documents = await _store(_handler).list_documents("org-1")
+
+    assert documents == {first: "a.txt", second: "b.txt"}
+    assert [sent.get("offset") for sent in requests] == [None, 7]
+    for sent in requests:
+        assert sent["filter"] == {"must": [{"key": "org_id", "match": {"value": "org-1"}}]}
+
+
+@pytest.mark.asyncio
 async def test_top_k_below_one_is_rejected() -> None:
     with pytest.raises(ValueError, match="top_k"):
         await _store(_unreachable).search([1.0], 0, ChunkFilter(org_id="org-1"))

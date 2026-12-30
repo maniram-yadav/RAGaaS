@@ -77,3 +77,7 @@ class IVectorStore(ABC):
     @abstractmethod
     async def delete(self, doc_id: UUID, org_id: str) -> None:
         """Delete all chunks of `org_id`'s document `doc_id`; a no-op if there are none."""
+
+    @abstractmethod
+    async def list_documents(self, org_id: str) -> dict[UUID, str]:
+        """Return the id and source name of every document `org_id` has chunks of."""

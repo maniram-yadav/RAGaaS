@@ -53,12 +53,19 @@ def test_document_default_status_is_the_documentstatus_uploaded_enum_member() ->
     assert document.status is DocumentStatus.UPLOADED
 
 
-def test_documentstatus_enum_has_the_four_required_values_and_matches_plain_strings() -> None:
-    assert {s.value for s in DocumentStatus} == {"uploaded", "processing", "ready", "failed"}
+def test_documentstatus_enum_has_exactly_the_required_values_and_matches_plain_strings() -> None:
+    assert {s.value for s in DocumentStatus} == {
+        "uploaded",
+        "processing",
+        "ready",
+        "failed",
+        "deleting",
+    }
     assert DocumentStatus.UPLOADED == "uploaded"
     assert DocumentStatus.PROCESSING == "processing"
     assert DocumentStatus.READY == "ready"
     assert DocumentStatus.FAILED == "failed"
+    assert DocumentStatus.DELETING == "deleting"
 
 
 def test_document_accepts_a_documentstatus_enum_member_explicitly() -> None:

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -28,10 +30,12 @@ from app.core.config import ConfigService, get_config_service
 from app.core.repository_factory import RepositoryFactory, get_repository_factory
 from app.core.settings import get_settings
 from app.core.storage_factory import StorageFactory, get_storage_factory
+from app.core.vector_store_factory import get_vector_store_factory
 from app.domain.users.auth_service import AuthService
 from app.infrastructure.auth.redis_token_blacklist import RedisTokenBlacklist
 from app.infrastructure.db.postgres.user_repository import PostgresUserRepository
 from app.main import app
+from tests.fakes import InMemoryVectorStore
 
 #: Kept small so the "oversized" test doesn't need to push megabytes of
 #: content through the in-process ASGI transport.
@@ -62,6 +66,10 @@ async def client(
         config_service=fixed_config_service
     )
     app.dependency_overrides[get_config_service] = lambda: fixed_config_service
+    # No Qdrant here; deletion over a real one is in `tests/integration/chat`.
+    app.dependency_overrides[get_vector_store_factory] = lambda: SimpleNamespace(
+        get=AsyncMock(return_value=InMemoryVectorStore())
+    )
     # Background processing isn't under test here (see `test_upload_processing.py`),
     # so nothing may be published to whatever broker `REDIS_URL` named at import.
     app.dependency_overrides[get_document_processing_enqueuer] = lambda: lambda document_id: None
@@ -76,6 +84,7 @@ async def client(
             get_repository_factory,
             get_storage_factory,
             get_config_service,
+            get_vector_store_factory,
             get_document_processing_enqueuer,
         ):
             app.dependency_overrides.pop(dependency, None)

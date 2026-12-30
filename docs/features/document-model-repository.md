@@ -19,12 +19,14 @@ downstream stories.
   (a `DocumentStatus`, defaults to `UPLOADED`), `error_reason` (nullable, why a `FAILED` document failed;
   not in plan §6, added by STORY-018), `created_at`.
 - `app.domain.ingestion.entities.DocumentStatus` — `str`-subclassing `Enum` with `UPLOADED`,
-  `PROCESSING`, `READY`, `FAILED` (mirrors `Role` in `app.domain.users.entities`: compares/persists as
+  `PROCESSING`, `READY`, `FAILED`, `DELETING` (mirrors `Role` in `app.domain.users.entities`: compares/persists as
   a plain string, so the Postgres `String(32)` column round-trips unchanged).
 - `app.domain.ingestion.repository.IDocumentRepository` — ABC with `create`, `get_by_id`,
   `list_by_org`, `update_status`, `delete`, all `async`. `list_by_org` is the only multi-row method and
   every implementation must filter by `org_id` at the query level (no cross-tenant leakage).
   `update_status` takes an optional `error_reason`; omitting it clears the stored one.
+  `DELETING` is final: `update_status` atomically refuses any other status for such a document, with
+  `DocumentNotFoundError`. [Deletion](document-upload.md#deleting-a-document) relies on this.
 - `app.domain.ingestion.errors.DocumentNotFoundError` — stable domain-level exception every
   `IDocumentRepository` implementation must raise from `update_status`/`delete` on an unknown id (not a
   driver-specific exception like `sqlalchemy.exc.NoResultFound`).
@@ -61,7 +63,7 @@ See [docs/reference/configuration.md](../reference/configuration.md) for the ful
 
 - `backend/tests/unit/domain/ingestion/test_entities.py` — `Document` defaults (auto id, `status`
   defaults to `DocumentStatus.UPLOADED`, `schema_json` defaults to `None`), explicit overrides, and
-  `DocumentStatus`'s four required values matching plain strings. No DB required.
+  `DocumentStatus`'s exact values matching plain strings. No DB required.
 - `backend/tests/unit/domain/ingestion/test_repository.py` — `IDocumentRepository`'s abstractness and
   exact five-method set (`create`, `get_by_id`, `list_by_org`, `update_status`, `delete`).
 - `backend/tests/unit/domain/ingestion/test_errors.py` — `DocumentNotFoundError` carries the document

@@ -30,6 +30,8 @@ described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
   marks it `failed` and stores an `error_reason` after the terminal failure. Unsupported file types, invalid
   chunking config and `VectorDimensionMismatchError` are not retried. A document deleted while queued is
   skipped.
+- `app.workers.ingestion_tasks.delete_document_vectors(document_id, org_id)` — retried removal of a deleted
+  document's vectors, queued only if `process_document` could not remove them itself.
 - `app.workers.async_bridge.run_async` — how synchronous tasks call async code: one long-lived event loop
   per worker process, because pooled asyncpg/Motor connections are bound to the loop that opened them.
 - `app.workers.celery_app.TASK_MODULES` — modules a worker imports at startup. A new task module is one
@@ -48,9 +50,13 @@ described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
   the old ones. If storing fails, the document can be left with no vectors, or only some of them, until it is
   reprocessed.
 - Documents marked `ready` before STORY-018 have no vectors and must be reprocessed.
-- **Deleting a document does not delete its vectors yet.** Neither `DELETE /api/documents/{id}` nor a deletion
-  during processing removes them, so they stay in the vector store and
-  [chat answers](chat-endpoint.md) can still quote the document.
+- **Deleting during processing leaves no vectors.** [Deletion](document-upload.md#deleting-a-document) sets the status
+  to `deleting` before it removes vectors, and `update_status` then refuses any other status. So vectors stored
+  before that mark are removed by the delete request. After it, the worker can't reach `ready`, notices, and removes
+  what it stored.
+- Until the worker notices, usually moments later, a deleted document's chunks can briefly be searchable. They stay
+  until the [cleanup](document-upload.md#cleaning-up-vectors-of-deleted-documents) is run if the worker process dies
+  in that moment, if the database can't be read then, or if both the vector store and the broker are down.
 - `.xlsx`/`.csv` uploads are accepted but end up `failed`: they have no loader until STORY-026. That story
   must also give them their own pipeline, or they would be treated as plain text.
 - A document with no extractable text (e.g. a scanned PDF) becomes `ready` with zero chunks and a
@@ -79,7 +85,8 @@ pytest tests/integration/documents/test_upload_processing.py -q   # requires Doc
 - `tests/unit/domain/processing/` — exact chunk count/size/overlap, per-type config, the `.txt`/`.pdf`/
   `.docx` loader fixtures, page numbers, cleaning, step order, embedding and storing, stale chunk removal.
 - `tests/unit/workers/test_ingestion_tasks.py`, `test_async_bridge.py` — status transitions, retry,
-  terminal failure and dead-lettering, error reasons, unsupported type, deleted document, config fallback.
+  terminal failure and dead-lettering, error reasons, unsupported type, deletion before and during processing,
+  config fallback.
 - `tests/e2e/test_document_processing.py` — upload → `ready` for all three types through the real endpoint
   and a real embedded worker on an in-memory broker; also enqueue-once, rejected upload, broker down.
 - `tests/integration/documents/test_upload_processing.py` — the same flow over real Redis, Postgres and Qdrant
@@ -92,3 +99,4 @@ To run a worker locally: `celery -A app.workers.celery_app worker` (from `backen
 
 - STORY-015 — `BaseProcessingPipeline`, `TextProcessingPipeline`, `process_document`, upload wiring.
 - STORY-018 — `TextProcessingPipeline.load()` embeds and stores chunks; `Document.error_reason`.
+- Fix outside the backlog — no vectors are left when a document is deleted during processing.

@@ -18,8 +18,10 @@ from app.core.config import ConfigService
 from app.core.settings import Settings
 from app.domain.ingestion.entities import Document, DocumentStatus
 from app.domain.processing import (
+    DocumentChunk,
     EmbeddingProviderError,
     IEmbeddingProvider,
+    Vector,
     VectorDimensionMismatchError,
     VectorStoreError,
 )
@@ -270,6 +272,94 @@ def test_an_unsupported_type_fails_without_retrying(
 
     assert repository.status_history[document.id] == [UPLOADED, PROCESSING, FAILED]
     dead_letters.assert_called_once()
+
+
+@pytest.fixture
+def queued_deletions(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    delay = MagicMock()
+    monkeypatch.setattr(ingestion_tasks.delete_document_vectors, "delay", delay)
+    return delay
+
+
+@pytest.mark.parametrize("fails_halfway", [False, True])
+def test_a_document_deleted_while_processing_keeps_no_vectors(
+    monkeypatch: pytest.MonkeyPatch,
+    repository: InMemoryDocumentRepository,
+    storage: AsyncMock,
+    vector_store: InMemoryVectorStore,
+    dead_letters: MagicMock,
+    queued_deletions: MagicMock,
+    fails_halfway: bool,
+) -> None:
+    upsert = vector_store.upsert
+
+    async def _upsert(chunks: list[DocumentChunk], vectors: list[Vector]) -> None:
+        await repository.delete(chunks[0].document_id)
+        await upsert(chunks, vectors)
+        if fails_halfway:
+            raise VectorStoreError("status=503")
+
+    monkeypatch.setattr(vector_store, "upsert", _upsert)
+    document = _create(repository)
+
+    _run(document)
+
+    assert storage.read.await_count == 1  # no pointless retry
+    assert vector_store.stored == {}
+    dead_letters.assert_not_called()
+    queued_deletions.assert_not_called()
+
+
+def test_vectors_of_a_deleted_document_are_removed_later_if_the_store_is_down(
+    monkeypatch: pytest.MonkeyPatch,
+    repository: InMemoryDocumentRepository,
+    vector_store: InMemoryVectorStore,
+    queued_deletions: MagicMock,
+) -> None:
+    document = _create(repository)
+    upsert = vector_store.upsert
+
+    with monkeypatch.context() as patch:
+
+        async def _upsert(chunks: list[DocumentChunk], vectors: list[Vector]) -> None:
+            await repository.update_status(document.id, DocumentStatus.DELETING)
+            await upsert(chunks, vectors)
+            patch.setattr(vector_store, "delete", AsyncMock(side_effect=VectorStoreError("down")))
+
+        patch.setattr(vector_store, "upsert", _upsert)
+        _run(document)
+
+    assert vector_store.chunks_of(document.id)
+    queued_deletions.assert_called_once_with(str(document.id), "org-1")
+
+    ingestion_tasks.delete_document_vectors.apply(args=queued_deletions.call_args.args)
+
+    assert vector_store.stored == {}
+
+
+def test_a_queued_vector_deletion_is_retried_then_dead_lettered(
+    monkeypatch: pytest.MonkeyPatch, vector_store: InMemoryVectorStore, dead_letters: MagicMock
+) -> None:
+    delete = AsyncMock(side_effect=VectorStoreError("down"))
+    monkeypatch.setattr(vector_store, "delete", delete)
+
+    ingestion_tasks.delete_document_vectors.apply(args=[str(uuid4()), "org-1"])
+
+    assert delete.await_count == 1 + RETRY_KWARGS["max_retries"]
+    dead_letters.assert_called()
+
+
+def test_a_document_being_deleted_is_skipped(
+    repository: InMemoryDocumentRepository, storage: AsyncMock, vector_store: InMemoryVectorStore
+) -> None:
+    document = _create(repository)
+    asyncio.run(repository.update_status(document.id, DocumentStatus.DELETING))
+
+    _run(document)
+
+    storage.read.assert_not_awaited()
+    assert vector_store.stored == {}
+    assert _reload(repository, document).status is DocumentStatus.DELETING
 
 
 def test_a_document_deleted_while_queued_is_skipped(dead_letters: MagicMock) -> None:

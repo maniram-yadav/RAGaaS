@@ -115,6 +115,20 @@ async def test_delete_cannot_touch_another_orgs_document(store: QdrantVectorStor
     assert _found(await store.search(X, 10, ChunkFilter(org_id="org-2"))) == [theirs]
 
 
+async def test_list_documents_is_scoped_to_the_org(store: QdrantVectorStore) -> None:
+    assert await store.list_documents(ORG) == {}
+    doc_a, doc_b, theirs = uuid4(), uuid4(), uuid4()
+    chunks = [
+        _chunk(doc_a, 0, source="a.pdf"),
+        _chunk(doc_a, 1, source="a.pdf"),
+        _chunk(doc_b, source="b.pdf"),
+        _chunk(theirs, org_id="org-2"),
+    ]
+    await store.upsert(chunks, [X] * len(chunks))
+
+    assert await store.list_documents(ORG) == {doc_a: "a.pdf", doc_b: "b.pdf"}
+
+
 async def test_upserting_a_chunk_again_overwrites_it(store: QdrantVectorStore) -> None:
     document_id = uuid4()
     await store.upsert([_chunk(document_id, source="old.pdf")], [X])

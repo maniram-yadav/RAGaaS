@@ -36,6 +36,8 @@ class DocumentStatus(str, Enum):
     PROCESSING = "processing"
     READY = "ready"
     FAILED = "failed"
+    #: Being deleted. Final: a delete that fails halfway stays here until retried.
+    DELETING = "deleting"
 
 
 def _utcnow() -> datetime:

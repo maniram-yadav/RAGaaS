@@ -45,7 +45,8 @@ same shape as in the history: `id`, `role`, `content_markdown`, `sources`, `toke
 - **No memory:** earlier messages are not given to the model, so "and the second one?" is not understood.
 - **No limits:** message length and request rate are unchecked until STORY-036 and STORY-041.
 - The title is the first question, shortened to 80 characters. Answers are not streamed.
-- **Deleted documents still show up in answers**, see [retrieval](retrieval.md).
+- **Deleted documents** are not used for new answers, see
+  [deleting a document](document-upload.md#deleting-a-document). Stored answers keep what they quoted.
 - **Slow setup:** the OpenAI clients are rebuilt for every question. On the development machine each took about
   0.7 s, blocking the server's event loop meanwhile.
 
@@ -73,7 +74,8 @@ pytest tests/integration/chat -q
   status, isolation.
 - `tests/integration/chat/test_chat_flow.py` — upload → ask → answer → history over real Postgres, Redis and Qdrant,
   with fake embedding and LLM providers. It awaits the background task's body directly instead of using a Celery
-  worker, which `tests/integration/documents/test_upload_processing.py` covers.
+  worker, which `tests/integration/documents/test_upload_processing.py` covers. Also asks again after the document is
+  deleted.
 
 ## Story references
 

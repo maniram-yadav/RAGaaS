@@ -4,12 +4,18 @@
 `ready`. A transient failure leaves the document in `processing` while Celery
 retries; once the task fails for good it becomes `failed`, with an `error_reason`.
 
+A document deleted meanwhile must not keep vectors. `DELETE /api/documents/{id}`
+marks it `deleting` before removing its vectors, so vectors stored before the
+mark are removed there, and vectors stored after it are removed here: every run
+checks the document again after its last write.
+
 This module is the worker's composition root: it resolves the interfaces the
 pipeline needs through their factories, and never names a concrete backend.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 from uuid import UUID
@@ -19,8 +25,9 @@ from app.core.embedding_provider_factory import get_embedding_provider_factory
 from app.core.repository_factory import get_repository_factory
 from app.core.storage_factory import get_storage_factory
 from app.core.vector_store_factory import get_vector_store_factory
-from app.domain.ingestion.entities import DocumentStatus
+from app.domain.ingestion.entities import Document, DocumentStatus
 from app.domain.ingestion.errors import DocumentNotFoundError, UnsupportedFileTypeError
+from app.domain.ingestion.repository import IDocumentRepository
 from app.domain.processing import (
     ChunkingSettings,
     EmbeddingProviderError,
@@ -61,12 +68,42 @@ async def _process(document_id: UUID) -> None:
     repository = await get_repository_factory().get_document_repository()
     try:
         document = await repository.update_status(document_id, DocumentStatus.PROCESSING)
+    except DocumentNotFoundError:
+        logger.info("Document %s was deleted while queued, skipping processing", document_id)
+        return
+    try:
         pipeline = await _build_pipeline()
         await pipeline.run(document)
         await repository.update_status(document_id, DocumentStatus.READY)
-    except DocumentNotFoundError:
-        # Deleted while queued or mid-processing: nothing left to do.
-        logger.info("Document %s no longer exists, skipping processing", document_id)
+    except Exception:
+        # Any error, not just `DocumentNotFoundError`: a run that failed halfway
+        # may have stored some vectors, and a retry would no longer find the
+        # document that says whose they are.
+        if not await _is_deleted(repository, document_id):
+            raise
+        logger.info("Document %s was deleted while being processed", document_id)
+        await _discard_vectors(document)
+
+
+async def _is_deleted(repository: IDocumentRepository, document_id: UUID) -> bool:
+    document = await repository.get_by_id(document_id)
+    return document is None or document.status == DocumentStatus.DELETING
+
+
+async def _delete_vectors(document_id: UUID, org_id: str) -> None:
+    vector_store = await get_vector_store_factory().get()
+    await vector_store.delete(document_id, org_id)
+
+
+async def _discard_vectors(document: Document) -> None:
+    """Delete the vectors of a deleted document, via a retried task if that fails now."""
+    try:
+        await _delete_vectors(document.id, document.org_id)
+    except VectorStoreError:
+        logger.warning("Could not delete the vectors of document %s, queueing it", document.id)
+        await asyncio.to_thread(
+            delete_document_vectors.delay, str(document.id), document.org_id
+        )
 
 
 def _error_reason(exc: BaseException) -> str:
@@ -122,3 +159,14 @@ class ProcessDocumentTask(DeadLetterTask):
 def process_document(document_id: str) -> None:
     """Chunk, embed and store the document, updating its status throughout."""
     run_async(_process(UUID(document_id)))
+
+
+@celery_app.task(
+    name="ingestion.delete_document_vectors",
+    base=DeadLetterTask,
+    ignore_result=True,
+    **RETRY_KWARGS,
+)
+def delete_document_vectors(document_id: str, org_id: str) -> None:
+    """Delete the vectors of a document that no longer exists."""
+    run_async(_delete_vectors(UUID(document_id), org_id))

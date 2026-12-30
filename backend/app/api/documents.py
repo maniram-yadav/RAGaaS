@@ -2,9 +2,9 @@
 
 Multipart upload plus the basic CRUD surface from plan §7
 (`POST /upload`, `GET`, `GET /{id}`, `DELETE /{id}`). Depends only on
-`IStorageService`/`IDocumentRepository` (resolved via `StorageFactory`/
-`RepositoryFactory`) and `ConfigService` — never a concrete storage/repository
-implementation (Dependency Inversion).
+`IStorageService`/`IDocumentRepository`/`IVectorStore` (resolved via
+`StorageFactory`/`RepositoryFactory`/`VectorStoreFactory`) and `ConfigService`
+— never a concrete implementation (Dependency Inversion).
 
 A successful upload is answered while the `Document` is still
 `DocumentStatus.UPLOADED`; parsing/chunking its content happens in the
@@ -35,6 +35,7 @@ from app.api.deps import get_current_user, org_id_for
 from app.core.config import ConfigService, get_config_service
 from app.core.repository_factory import RepositoryFactory, get_repository_factory
 from app.core.storage_factory import StorageFactory, get_storage_factory
+from app.core.vector_store_factory import VectorStoreFactory, get_vector_store_factory
 from app.domain.ingestion.entities import Document, DocumentStatus
 from app.domain.ingestion.errors import (
     DocumentNotFoundError,
@@ -43,6 +44,7 @@ from app.domain.ingestion.errors import (
 )
 from app.domain.ingestion.repository import IDocumentRepository
 from app.domain.ingestion.upload_validation import validate_upload
+from app.domain.processing import IVectorStore, VectorStoreError
 from app.domain.storage.errors import StorageObjectNotFoundError
 from app.domain.storage.service import IStorageService
 from app.domain.users.entities import User
@@ -99,6 +101,13 @@ async def get_storage_service(
 ) -> IStorageService:
     """Resolve the active `IStorageService`."""
     return await storage_factory.get_storage_service()
+
+
+async def get_vector_store(
+    vector_store_factory: VectorStoreFactory = Depends(get_vector_store_factory),
+) -> IVectorStore:
+    """Resolve the active `IVectorStore`."""
+    return await vector_store_factory.get()
 
 
 def get_document_processing_enqueuer() -> Callable[[str], Any]:
@@ -223,14 +232,36 @@ async def delete_document(
     current_user: User = Depends(get_current_user),
     document_repository: IDocumentRepository = Depends(get_document_repository),
     storage_service: IStorageService = Depends(get_storage_service),
+    vector_store: IVectorStore = Depends(get_vector_store),
 ) -> None:
-    """Delete a document's metadata and its stored file.
+    """Delete a document's vectors, its stored file and its metadata.
 
     404s (never leaking existence) for another org's document.
+
+    The order matters. `DocumentStatus.DELETING` comes first: from then on a
+    worker still processing the document can't finish it and removes whatever
+    it stored. The row goes last, so if any step fails the document is still
+    listed and the same request can be repeated.
     """
     document = await document_repository.get_by_id(document_id)
     if document is None or document.org_id != org_id_for(current_user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    try:
+        await document_repository.update_status(document_id, DocumentStatus.DELETING)
+    except DocumentNotFoundError as exc:  # A concurrent request deleted it first.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Document not found"
+        ) from exc
+
+    try:
+        await vector_store.delete(document.id, document.org_id)
+    except VectorStoreError as exc:
+        logger.exception("Could not delete the vectors of document %s", document_id)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The document could not be deleted. Please try again.",
+        ) from exc
 
     try:
         await storage_service.delete(document.storage_uri)

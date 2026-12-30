@@ -48,9 +48,12 @@ class InMemoryDocumentRepository(IDocumentRepository):
     async def update_status(
         self, document_id: UUID, status: DocumentStatus, error_reason: str | None = None
     ) -> Document:
-        if document_id not in self._documents:
+        current = self._documents.get(document_id)
+        if current is None or (
+            current.status is DocumentStatus.DELETING and status is not DocumentStatus.DELETING
+        ):
             raise DocumentNotFoundError(document_id)
-        updated = replace(self._documents[document_id], status=status, error_reason=error_reason)
+        updated = replace(current, status=status, error_reason=error_reason)
         self._documents[document_id] = updated
         self.status_history[document_id].append(status)
         return updated
@@ -142,4 +145,11 @@ class InMemoryVectorStore(IVectorStore):
             chunk_id: (chunk, vector)
             for chunk_id, (chunk, vector) in self.stored.items()
             if (chunk.document_id, chunk.org_id) != (doc_id, org_id)
+        }
+
+    async def list_documents(self, org_id: str) -> dict[UUID, str]:
+        return {
+            chunk.document_id: chunk.source
+            for chunk, _ in self.stored.values()
+            if chunk.org_id == org_id
         }

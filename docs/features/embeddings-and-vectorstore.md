@@ -22,8 +22,9 @@ is the first embedding provider and Qdrant the first vector store. The
 - `register_embedding_provider(name)` — adding a provider is one new module using this decorator, plus one
   entry in `_EMBEDDING_PROVIDER_MODULES`.
 - `app.domain.processing.IVectorStore` — async `upsert(chunks, vectors)`,
-  `search(query_vector, top_k, filters) -> list[ScoredChunk]` (most similar first) and
-  `delete(doc_id, org_id)`.
+  `search(query_vector, top_k, filters) -> list[ScoredChunk]` (most similar first),
+  `delete(doc_id, org_id)` and `list_documents(org_id) -> dict[UUID, str]` (id and source name of every document
+  with stored chunks).
 - `app.domain.processing.ChunkFilter` — required `org_id`, plus optional `doc_id`, `chunk_id`, `source` and
   `page`. Every field that is set must match.
 - `app.domain.processing.ScoredChunk` — a `DocumentChunk` and its `score` (higher is closer).
@@ -46,8 +47,8 @@ is the first embedding provider and Qdrant the first vector store. The
 - LangChain's local token counting is turned off, because it makes a blocking download from a second host
   on first use. A text over the model's input limit therefore fails with `EmbeddingProviderError` instead of
   being split and averaged. The default 1000-character chunks are far below that limit.
-- **Tenant isolation:** all tenants share one Qdrant collection, `document_chunks`. Every search and delete
-  filters on `org_id`; `ChunkFilter` can't be built without one, so an unscoped query can't be expressed.
+- **Tenant isolation:** all tenants share one Qdrant collection, `document_chunks`. Every search, delete and
+  listing filters on `org_id`; `ChunkFilter` can't be built without one, so an unscoped query can't be expressed.
 - **`upsert` takes the vectors as a second list**, and `delete` takes an `org_id`; the backlog's signatures
   have neither. `DocumentChunk` holds no vector, and a delete by document id alone would not be scoped.
 - The collection is created on the first upsert, sized to that vector. Before that, searches return nothing
@@ -100,3 +101,5 @@ pytest tests/integration/vectorstore -q
 - STORY-016 — `IEmbeddingProvider`, `OpenAIEmbeddingProvider`, `EmbeddingProviderFactory`.
 - STORY-017 — `IVectorStore`, `QdrantVectorStore`, `VectorStoreFactory`.
 - STORY-018 — first use of both, by `TextProcessingPipeline`.
+- Fix outside the backlog — `IVectorStore.list_documents`, for the
+  [orphaned vector cleanup](document-upload.md#cleaning-up-vectors-of-deleted-documents).

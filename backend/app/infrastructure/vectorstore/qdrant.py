@@ -33,6 +33,9 @@ COLLECTION_NAME = "document_chunks"
 #: 1536-dimensional vector takes roughly 20-35 KB as JSON.
 _BATCH_SIZE = 256
 
+#: Points per page when listing; only two payload fields are fetched.
+_SCROLL_PAGE_SIZE = 1000
+
 _TIMEOUT_SECONDS = 30
 
 _T = TypeVar("_T")
@@ -113,6 +116,30 @@ class QdrantVectorStore(IVectorStore):
         except _QdrantRequestError as exc:
             if exc.status != 404:  # 404: nothing has been stored yet
                 raise
+
+    async def list_documents(self, org_id: str) -> dict[UUID, str]:
+        documents: dict[UUID, str] = {}
+        offset: Any = None
+        while True:
+            try:
+                points, offset = await _translate_errors(
+                    self._client.scroll(
+                        self._collection,
+                        scroll_filter=_to_qdrant_filter(ChunkFilter(org_id=org_id)),
+                        limit=_SCROLL_PAGE_SIZE,
+                        offset=offset,
+                        with_payload=["doc_id", "source"],
+                    )
+                )
+            except _QdrantRequestError as exc:
+                if exc.status == 404:  # nothing has been stored yet
+                    return {}
+                raise
+            for point in points:
+                payload = point.payload or {}
+                documents[UUID(payload["doc_id"])] = payload["source"]
+            if offset is None:
+                return documents
 
     async def _ensure_collection(self, dimension: int) -> int:
         """Create the collection if needed and return its vector dimension."""

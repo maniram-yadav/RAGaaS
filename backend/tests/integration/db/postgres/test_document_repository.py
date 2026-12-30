@@ -5,15 +5,18 @@ criterion. Reuses STORY-004's `postgres_sessionmaker` test harness.
 
 from __future__ import annotations
 
+import asyncio
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.ingestion.entities import Document, DocumentStatus
 from app.domain.ingestion.errors import DocumentNotFoundError
 from app.domain.users.entities import User
 from app.infrastructure.db.postgres.document_repository import PostgresDocumentRepository
+from app.infrastructure.db.postgres.models import DocumentModel
 from app.infrastructure.db.postgres.user_repository import PostgresUserRepository
 
 
@@ -143,6 +146,41 @@ async def test_error_reason_is_stored_and_cleared_by_the_next_status(
 async def test_update_status_missing_document_raises(repo: PostgresDocumentRepository) -> None:
     with pytest.raises(DocumentNotFoundError):
         await repo.update_status(uuid4(), DocumentStatus.READY)
+
+
+@pytest.mark.asyncio
+async def test_deleting_is_final(repo: PostgresDocumentRepository, uploader_id: object) -> None:
+    created = await repo.create(_make_document(uploader_id))
+    await repo.update_status(created.id, DocumentStatus.DELETING)
+
+    for status in (DocumentStatus.PROCESSING, DocumentStatus.READY, DocumentStatus.FAILED):
+        with pytest.raises(DocumentNotFoundError):
+            await repo.update_status(created.id, status)
+
+    # A repeated delete request sets it again.
+    again = await repo.update_status(created.id, DocumentStatus.DELETING)
+    assert again.status is DocumentStatus.DELETING
+
+
+@pytest.mark.asyncio
+async def test_a_status_update_waiting_for_a_concurrent_delete_mark_is_refused(
+    repo: PostgresDocumentRepository,
+    postgres_sessionmaker: async_sessionmaker[AsyncSession],
+    uploader_id: object,
+) -> None:
+    created = await repo.create(_make_document(uploader_id))
+    async with postgres_sessionmaker() as session:
+        await session.execute(
+            update(DocumentModel).where(DocumentModel.id == created.id).values(status="deleting")
+        )
+        # Blocks on the uncommitted row, having seen the old status.
+        late = asyncio.create_task(repo.update_status(created.id, DocumentStatus.READY))
+        await asyncio.sleep(0.5)
+        assert not late.done()
+        await session.commit()
+
+    with pytest.raises(DocumentNotFoundError):
+        await late
 
 
 @pytest.mark.asyncio

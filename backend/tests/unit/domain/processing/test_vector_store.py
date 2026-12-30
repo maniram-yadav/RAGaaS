@@ -12,8 +12,8 @@ def test_interface_cannot_be_instantiated() -> None:
         IVectorStore()  # type: ignore[abstract]
 
 
-def test_interface_exposes_only_upsert_search_and_delete() -> None:
-    assert IVectorStore.__abstractmethods__ == {"upsert", "search", "delete"}
+def test_interface_exposes_only_upsert_search_delete_and_list_documents() -> None:
+    assert IVectorStore.__abstractmethods__ == {"upsert", "search", "delete", "list_documents"}
 
 
 def test_filter_requires_an_org_id() -> None:

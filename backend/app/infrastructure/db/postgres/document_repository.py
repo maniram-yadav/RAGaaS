@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.repository_factory import register_document_repository
@@ -79,14 +79,21 @@ class PostgresDocumentRepository(IDocumentRepository):
     async def update_status(
         self, document_id: UUID, status: DocumentStatus, error_reason: str | None = None
     ) -> Document:
+        # One statement, so a concurrent delete can't slip in between a check
+        # and the write.
+        statement = (
+            update(DocumentModel)
+            .where(DocumentModel.id == document_id)
+            .values(status=DocumentStatus(status).value, error_reason=error_reason)
+            .returning(DocumentModel)
+        )
+        if status != DocumentStatus.DELETING:
+            statement = statement.where(DocumentModel.status != DocumentStatus.DELETING.value)
         async with self._sessionmaker() as session:
-            row = await session.get(DocumentModel, document_id)
+            row = (await session.scalars(statement)).one_or_none()
             if row is None:
                 raise DocumentNotFoundError(document_id)
-            row.status = DocumentStatus(status).value
-            row.error_reason = error_reason
             await session.commit()
-            await session.refresh(row)
             return _to_entity(row)
 
     async def delete(self, document_id: UUID) -> None:
