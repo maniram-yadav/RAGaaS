@@ -1,17 +1,19 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import LoginPage, { generateMetadata as loginMetadata } from "../../app/(auth)/login/page";
 import SignupPage, { generateMetadata as signupMetadata } from "../../app/(auth)/signup/page";
 import AuthLayout from "../../app/(auth)/layout";
 
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }) }));
+
 describe("(auth) route group", () => {
-  it("renders the login page shell with email/password fields and a disabled submit", () => {
+  it("renders the login page with email/password fields and an enabled submit", () => {
     render(<LoginPage />);
     expect(screen.getByRole("heading", { name: /Log in/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/Email/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Password/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Log in/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Log in/i })).toBeEnabled();
     expect(screen.getByRole("link", { name: /Sign up/i })).toHaveAttribute("href", "/signup");
   });
 
@@ -20,13 +22,13 @@ describe("(auth) route group", () => {
     expect(metadata.robots).toMatchObject({ index: false });
   });
 
-  it("renders the signup page shell with name/email/password fields and a disabled submit", () => {
+  it("renders the signup page with name/email/password fields and an enabled submit", () => {
     render(<SignupPage />);
     expect(screen.getByRole("heading", { name: /Sign up/i })).toBeInTheDocument();
     expect(screen.getByLabelText(/Name/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Email/i)).toBeInTheDocument();
     expect(screen.getByLabelText(/Password/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Sign up/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Sign up/i })).toBeEnabled();
     expect(screen.getByRole("link", { name: /Log in/i })).toHaveAttribute("href", "/login");
   });
 

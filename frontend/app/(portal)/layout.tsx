@@ -1,25 +1,40 @@
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
-import { isAuthenticatedPlaceholder } from "../../lib/portal-auth-guard";
+import { AuthProvider } from "../../features/auth/AuthProvider";
+import { SessionRefresher } from "../../features/auth/components/SessionRefresher";
+import { SessionUnavailable } from "../../features/auth/components/SessionUnavailable";
+import { UserMenu } from "../../features/auth/components/UserMenu";
+import { getSession } from "../../features/auth/server/session";
 
-export default function PortalLayout({ children }: { children: ReactNode }) {
-  if (!isAuthenticatedPlaceholder()) {
-    redirect("/login");
-  }
+/**
+ * Guards every portal page. Next does not re-run layouts on client-side
+ * navigation, so pages that load tenant data must still handle a 401.
+ */
+export default async function PortalLayout({ children }: { children: ReactNode }) {
+  const session = await getSession();
+
+  if (session.status === "anonymous") redirect("/login");
+  if (session.status === "expired") return <SessionRefresher />;
+  if (session.status === "unavailable") return <SessionUnavailable />;
 
   return (
-    <div className="flex min-h-screen">
-      <aside className="w-56 shrink-0 border-r border-neutral-200 p-6">
-        <p className="text-lg font-semibold text-foreground">RAGaaS</p>
-        <nav className="mt-6 space-y-2 text-sm text-neutral-600">
-          <div>Dashboard</div>
-          <div>Documents</div>
-          <div>Chat</div>
-          <div>Billing</div>
-        </nav>
-      </aside>
-      <main className="flex-1 p-8">{children}</main>
-    </div>
+    <AuthProvider user={session.user}>
+      <div className="flex min-h-screen">
+        <aside className="flex w-56 shrink-0 flex-col justify-between border-r border-neutral-200 p-6">
+          <div>
+            <p className="text-lg font-semibold text-foreground">RAGaaS</p>
+            <nav className="mt-6 space-y-2 text-sm text-neutral-600">
+              <div>Dashboard</div>
+              <div>Documents</div>
+              <div>Chat</div>
+              <div>Billing</div>
+            </nav>
+          </div>
+          <UserMenu />
+        </aside>
+        <main className="flex-1 p-8">{children}</main>
+      </div>
+    </AuthProvider>
   );
 }
