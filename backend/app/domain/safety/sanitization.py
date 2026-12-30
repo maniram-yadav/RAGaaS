@@ -26,7 +26,7 @@ _UNWANTED = re.compile(
 # unwanted at the start or end of the text or next to an ASCII character.
 # The possessive `++` keeps the time linear for a long run of them.
 _STRAY_JOINERS = re.compile(
-    "(?<![^\x00-\x7f])[\u200c\u200d]++" "|(?<![\u200c\u200d])[\u200c\u200d]++(?![^\x00-\x7f])"
+    "(?<![^\x00-\x7f])[\u200c\u200d]++|(?<![\u200c\u200d])[\u200c\u200d]++(?![^\x00-\x7f])"
 )
 
 # Full-width, half-width and styled (such as mathematical bold) forms of ordinary characters.

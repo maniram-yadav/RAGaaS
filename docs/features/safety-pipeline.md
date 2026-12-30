@@ -81,7 +81,8 @@ unescaped, `escape_html=True` escapes `& < > " '`, as the last step. The limit a
 escaping, since that is what the user typed.
 
 Not covered: letters of other scripts that look like Latin ones (Cyrillic `а`), circled letters, and variation
-selectors are left alone.
+selectors are left alone. Removing tag characters turns the flags of England, Scotland and Wales into a plain
+black flag.
 
 ## Config knobs
 
