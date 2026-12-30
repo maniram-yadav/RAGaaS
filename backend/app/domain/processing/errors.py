@@ -48,3 +48,10 @@ class InvalidColumnDescriptionsError(Exception):
     def __init__(self, column_count: int) -> None:
         super().__init__(f"The LLM returned no usable descriptions for {column_count} columns")
         self.column_count = column_count
+
+
+class ColumnSelectionError(Exception):
+    """Raised when a `ColumnSelectionStrategy` can't give any answer, e.g. in an LLM outage.
+
+    The message is safe to log: it holds neither the question nor an LLM's answer.
+    """

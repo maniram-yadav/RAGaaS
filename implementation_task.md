@@ -757,10 +757,12 @@ This backlog turns `RAG_as_a_Service_Project_Plan.md` into a sequence of impleme
 
 **Scope of work:**
 - `RowLookupAnswerer`: takes column-selection result (STORY-030) + `ITabularStore.query_rows` (STORY-029), computes result via pandas, returns structured result (value/table). It passes the selected `table_name` and the caller's `org_id` to `query_rows`, and the result names the table and column(s) used.
-- Unit tests: sum/avg/count/filter scenarios against fixture data.
+- Filter extraction: turn the conditions in the question ("in March") into `RowFilter`s (STORY-029) on the selected columns, since STORY-030's selection names columns only, not the values to filter for. Filters are validated against the selected table's columns and their types. A condition that can't be turned into a filter is reported in the result, never silently dropped, as the computed value would then be wrong.
+- Unit tests: sum/avg/count/filter scenarios against fixture data, including filter extraction from the question.
 
 **Acceptance criteria:**
-- [ ] Analytical questions ("what's the total revenue in March?") return correct computed values against fixture data.
+- [ ] Analytical questions ("what's the total revenue in March?") return correct computed values against fixture data, with the filters taken from the question itself.
+- [ ] A question with a condition that can't be turned into a filter doesn't return an unfiltered value as if it were the answer.
 - [ ] For a workbook whose sheets share a column name, only the selected sheet's rows are used.
 
 **Design pattern(s):** Strategy (paired with STORY-032 under a common `TabularAnswerer` interface).

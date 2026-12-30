@@ -2,8 +2,17 @@
 
 from app.domain.processing.chunking import ChunkingConfig, ChunkingSettings, DocumentChunk
 from app.domain.processing.column_profile import ITabularProfileRepository, TabularColumnProfile
+from app.domain.processing.column_selection import (
+    MIN_CONFIDENCE,
+    ColumnSelection,
+    ColumnSelectionStrategy,
+    FallbackColumnSelector,
+    load_column_profiles,
+)
 from app.domain.processing.embedding import IEmbeddingProvider, Vector
+from app.domain.processing.embedding_column_selector import EmbeddingMatchColumnSelector
 from app.domain.processing.errors import (
+    ColumnSelectionError,
     EmbeddingProviderError,
     InvalidChunkingConfigError,
     InvalidColumnDescriptionsError,
@@ -23,14 +32,21 @@ from app.domain.processing.text_pipeline import TextProcessingPipeline
 from app.domain.processing.vector_store import ChunkFilter, IVectorStore, ScoredChunk
 
 __all__ = [
+    "MIN_CONFIDENCE",
     "AggregateFunction",
     "Aggregation",
+    "AnswerMode",
     "BaseProcessingPipeline",
     "ChunkFilter",
     "ChunkingConfig",
     "ChunkingSettings",
+    "ColumnSelection",
+    "ColumnSelectionError",
+    "ColumnSelectionStrategy",
     "DocumentChunk",
+    "EmbeddingMatchColumnSelector",
     "EmbeddingProviderError",
+    "FallbackColumnSelector",
     "FilterOperator",
     "IEmbeddingProvider",
     "ITabularProfileRepository",
@@ -46,4 +62,5 @@ __all__ = [
     "Vector",
     "VectorDimensionMismatchError",
     "VectorStoreError",
+    "load_column_profiles",
 ]

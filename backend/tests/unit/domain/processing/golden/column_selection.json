@@ -1,0 +1,158 @@
+{
+  "_comment": "Fixed (schema, question) pairs with the expected selection (STORY-030). A column is [name, dtype, description, sample values]. `llm` is the scripted answer of the fake LLM, by name; without it the LLM must not be asked, i.e. the deterministic selector has to be confident.",
+  "schemas": {
+    "sales_csv": [
+      {
+        "table": null,
+        "columns": [
+          ["Order ID", "integer", "Unique number of the order", [1001, 1002, 1003]],
+          ["Order Date", "datetime", "Day the order was placed", ["2024-01-05T00:00:00", "2024-03-17T00:00:00"]],
+          ["Region", "string", "Sales region of the customer", ["North", "South", "West"]],
+          ["Revenue", "float", "Money earned from the order in US dollars", [120.5, 80.0]],
+          ["Units Sold", "integer", "How many units were ordered", [3, 1]],
+          ["Customer Notes", "string", "Free text remarks by the customer", ["Arrived two days late", "Great service"]]
+        ]
+      }
+    ],
+    "finance_workbook": [
+      {
+        "table": "Sales",
+        "columns": [
+          ["Region", "string", "Region of the sale", ["North", "South"]],
+          ["Amount", "float", "Value of the sale in euros", [500.0, 250.0]]
+        ]
+      },
+      {
+        "table": "Expenses",
+        "columns": [
+          ["Category", "string", "Kind of expense", ["Rent", "Travel"]],
+          ["Amount", "float", "Cost of the expense in euros", [900.0, 75.5]]
+        ]
+      }
+    ],
+    "hr_workbook": [
+      {
+        "table": "Employees",
+        "columns": [
+          ["EmployeeName", "string", "Full name of the employee", ["Ana Silva", "Ben Okafor"]],
+          ["department", "string", "Department the employee works in", ["Engineering", "Legal"]],
+          ["annual_salary", "integer", "Gross pay per year in euros", [52000, 61000]]
+        ]
+      },
+      {
+        "table": "Absences",
+        "columns": [
+          ["EmployeeName", "string", "Full name of the absent employee", ["Ana Silva"]],
+          ["Days", "integer", "Number of days absent", [2, 5]],
+          ["Reason", "string", "Free text reason for the absence", ["Flu", "Moving house"]]
+        ]
+      }
+    ],
+    "unprofiled_csv": [
+      {
+        "table": null,
+        "columns": [
+          ["Product", "string", "", ["Desk", "Chair"]],
+          ["Unit Price", "float", "", [199.0, 49.5]],
+          ["Stock", "integer", "", [12, 40]]
+        ]
+      }
+    ]
+  },
+  "cases": [
+    {
+      "id": "sum-of-a-csv-column",
+      "schema": "sales_csv",
+      "question": "What is the total revenue?",
+      "expected": {"table": null, "columns": ["Revenue"], "mode": "analytical", "aggregation": ["sum", "Revenue"]}
+    },
+    {
+      "id": "sum-for-a-sample-value",
+      "schema": "sales_csv",
+      "question": "What's the total revenue in the North region?",
+      "expected": {"table": null, "columns": ["Region", "Revenue"], "mode": "analytical", "aggregation": ["sum", "Revenue"]}
+    },
+    {
+      "id": "average-per-group",
+      "schema": "sales_csv",
+      "question": "Show me the average units sold per region",
+      "expected": {"table": null, "columns": ["Region", "Units Sold"], "mode": "analytical", "aggregation": ["avg", "Units Sold"]}
+    },
+    {
+      "id": "count-the-rows-of-a-csv",
+      "schema": "sales_csv",
+      "question": "How many rows are there?",
+      "expected": {"table": null, "columns": [], "mode": "analytical", "aggregation": ["count", null]}
+    },
+    {
+      "id": "shared-column-first-sheet",
+      "schema": "finance_workbook",
+      "question": "What is the total amount in the Sales sheet?",
+      "expected": {"table": "Sales", "columns": ["Amount"], "mode": "analytical", "aggregation": ["sum", "Amount"]}
+    },
+    {
+      "id": "shared-column-second-sheet",
+      "schema": "finance_workbook",
+      "question": "What is the total amount of expenses?",
+      "expected": {"table": "Expenses", "columns": ["Amount"], "mode": "analytical", "aggregation": ["sum", "Amount"]}
+    },
+    {
+      "id": "shared-column-sheet-found-by-its-other-column",
+      "schema": "finance_workbook",
+      "question": "What is the average amount by category?",
+      "expected": {"table": "Expenses", "columns": ["Category", "Amount"], "mode": "analytical", "aggregation": ["avg", "Amount"]}
+    },
+    {
+      "id": "shared-column-sheet-found-by-a-value",
+      "schema": "finance_workbook",
+      "question": "Sum the amount for Rent",
+      "expected": {"table": "Expenses", "columns": ["Category", "Amount"], "mode": "analytical", "aggregation": ["sum", "Amount"]}
+    },
+    {
+      "id": "part-of-a-column-name",
+      "schema": "hr_workbook",
+      "question": "What is the average salary in the Legal department?",
+      "expected": {"table": "Employees", "columns": ["department", "annual_salary"], "mode": "analytical", "aggregation": ["avg", "annual_salary"]}
+    },
+    {
+      "id": "count-the-rows-of-a-sheet",
+      "schema": "hr_workbook",
+      "question": "How many employees are in Engineering?",
+      "expected": {"table": "Employees", "columns": ["department"], "mode": "analytical", "aggregation": ["count", null]}
+    },
+    {
+      "id": "columns-without-descriptions",
+      "schema": "unprofiled_csv",
+      "question": "What is the average unit price?",
+      "expected": {"table": null, "columns": ["Unit Price"], "mode": "analytical", "aggregation": ["avg", "Unit Price"]}
+    },
+    {
+      "id": "llm-decides-on-a-month",
+      "schema": "sales_csv",
+      "question": "What's the total revenue in March?",
+      "llm": {"table": null, "columns": ["Order Date", "Revenue"], "mode": "analytical", "aggregation": ["sum", "Revenue"]},
+      "expected": {"table": null, "columns": ["Order Date", "Revenue"], "mode": "analytical", "aggregation": ["sum", "Revenue"]}
+    },
+    {
+      "id": "llm-decides-on-a-descriptive-question",
+      "schema": "sales_csv",
+      "question": "Which rows mention late delivery?",
+      "llm": {"table": null, "columns": ["Customer Notes"], "mode": "descriptive", "aggregation": null},
+      "expected": {"table": null, "columns": ["Customer Notes"], "mode": "descriptive", "aggregation": null}
+    },
+    {
+      "id": "llm-decides-between-sheets-sharing-a-column",
+      "schema": "finance_workbook",
+      "question": "How much did we spend in total?",
+      "llm": {"table": "Expenses", "columns": ["Amount"], "mode": "analytical", "aggregation": ["sum", "Amount"]},
+      "expected": {"table": "Expenses", "columns": ["Amount"], "mode": "analytical", "aggregation": ["sum", "Amount"]}
+    },
+    {
+      "id": "llm-decides-on-an-unsupported-function",
+      "schema": "hr_workbook",
+      "question": "Who has the highest salary?",
+      "llm": {"table": "Employees", "columns": ["EmployeeName", "annual_salary"], "mode": "analytical", "aggregation": null},
+      "expected": {"table": "Employees", "columns": ["EmployeeName", "annual_salary"], "mode": "analytical", "aggregation": null}
+    }
+  ]
+}

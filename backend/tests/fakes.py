@@ -215,6 +215,24 @@ class FakeEmbeddingProvider(IEmbeddingProvider):
         return [byte / 255 - 0.5 for byte in hashlib.sha256(text.encode()).digest()]
 
 
+class WordEmbeddingProvider(IEmbeddingProvider):
+    """Offline provider: texts are as similar as the words they share, whatever these mean."""
+
+    async def embed_documents(self, texts: list[str]) -> list[Vector]:
+        return [self._embed(text) for text in texts]
+
+    async def embed_query(self, text: str) -> Vector:
+        return self._embed(text)
+
+    @staticmethod
+    def _embed(text: str) -> Vector:
+        vector = [0.0] * 4096
+        for word in re.findall(r"\w+", text.lower()):
+            digest = hashlib.sha256(word.encode()).digest()
+            vector[int.from_bytes(digest[:4], "big") % len(vector)] += 1
+        return vector
+
+
 class InMemoryVectorStore(IVectorStore):
     """`IVectorStore` holding `(chunk, vector)` pairs by chunk id."""
 
@@ -269,6 +287,48 @@ class ColumnDescribingLLM(ILLMProvider):
         return LLMResponse(
             json.dumps(
                 {number: f"{json.loads(line)['name']} in {table}" for number, line in columns}
+            )
+        )
+
+
+class ColumnChoosingLLM(ILLMProvider):
+    """Answers a column selection prompt with `choice`, given by table and column name.
+
+    It looks the numbers up in the prompt, so a wrong prompt gives a wrong answer.
+    """
+
+    def __init__(self, choice: dict[str, Any] | None) -> None:
+        self.choice = choice
+        self.prompts: list[str] = []
+
+    async def generate(
+        self, prompt: str, *, temperature: float | None = None, max_tokens: int | None = None
+    ) -> LLMResponse:
+        self.prompts.append(prompt)
+        if self.choice is None:
+            raise AssertionError("The LLM must not be asked")
+        label = "(no name)" if self.choice["table"] is None else json.dumps(self.choice["table"])
+        tables = re.split(r"^Table (\d+): (.+)\n", prompt, flags=re.MULTILINE)[1:]
+        ((table, columns),) = (
+            (int(number), body)
+            for number, name, body in zip(tables[::3], tables[1::3], tables[2::3], strict=True)
+            if name == label
+        )
+        numbers = {
+            json.loads(line)["name"]: int(number)
+            for number, line in re.findall(r"^(\d+)\. (\{.+\})$", columns, re.MULTILINE)
+        }
+        function, column = self.choice["aggregation"] or ("none", None)
+        return LLMResponse(
+            json.dumps(
+                {
+                    "table": table,
+                    "columns": [numbers[name] for name in self.choice["columns"]],
+                    "mode": self.choice["mode"],
+                    "aggregation": function,
+                    "aggregation_column": column and numbers[column],
+                    "sure": True,
+                }
             )
         )
 

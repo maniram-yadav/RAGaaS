@@ -4,7 +4,7 @@
 
 Stores a semantic profile of every column of an uploaded spreadsheet: its type, sample values and a
 description of what it means, written by the configured LLM. Implements the column profiler of plan §4.2/§6.
-Column selection (STORY-030) will use the profiles to find the columns that answer a question.
+[Column selection](tabular-column-selection.md) uses the profiles to find the columns that answer a question.
 
 ## Interfaces / contracts
 
