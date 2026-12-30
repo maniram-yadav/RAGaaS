@@ -1,0 +1,1 @@
+"""Embedding infrastructure: `IEmbeddingProvider` implementations."""

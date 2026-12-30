@@ -10,9 +10,10 @@ STORY-010's scope (the upload endpoint is the first consumer).
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.repository_factory import register_document_repository
@@ -32,6 +33,7 @@ def _to_entity(row: DocumentModel) -> Document:
         storage_uri=row.storage_uri,
         schema_json=row.schema_json,
         status=DocumentStatus(row.status),
+        error_reason=row.error_reason,
         uploaded_by=row.uploaded_by,
         created_at=row.created_at,
     )
@@ -53,6 +55,7 @@ class PostgresDocumentRepository(IDocumentRepository):
                 storage_uri=document.storage_uri,
                 schema_json=document.schema_json,
                 status=DocumentStatus(document.status).value,
+                error_reason=document.error_reason,
                 uploaded_by=document.uploaded_by,
             )
             session.add(row)
@@ -74,14 +77,44 @@ class PostgresDocumentRepository(IDocumentRepository):
             )
             return [_to_entity(row) for row in result.scalars().all()]
 
-    async def update_status(self, document_id: UUID, status: DocumentStatus) -> Document:
+    async def update_status(
+        self, document_id: UUID, status: DocumentStatus, error_reason: str | None = None
+    ) -> Document:
+        # One statement, so a concurrent delete can't slip in between a check
+        # and the write.
+        statement = (
+            update(DocumentModel)
+            .where(DocumentModel.id == document_id)
+            .values(status=DocumentStatus(status).value, error_reason=error_reason)
+            .returning(DocumentModel)
+        )
+        if status != DocumentStatus.DELETING:
+            statement = statement.where(DocumentModel.status != DocumentStatus.DELETING.value)
         async with self._sessionmaker() as session:
-            row = await session.get(DocumentModel, document_id)
+            row = (await session.scalars(statement)).one_or_none()
             if row is None:
                 raise DocumentNotFoundError(document_id)
-            row.status = DocumentStatus(status).value
             await session.commit()
-            await session.refresh(row)
+            return _to_entity(row)
+
+    async def update_schema(
+        self, document_id: UUID, org_id: str, schema_json: dict[str, Any]
+    ) -> Document:
+        statement = (
+            update(DocumentModel)
+            .where(
+                DocumentModel.id == document_id,
+                DocumentModel.org_id == org_id,
+                DocumentModel.status != DocumentStatus.DELETING.value,
+            )
+            .values(schema_json=schema_json)
+            .returning(DocumentModel)
+        )
+        async with self._sessionmaker() as session:
+            row = (await session.scalars(statement)).one_or_none()
+            if row is None:
+                raise DocumentNotFoundError(document_id)
+            await session.commit()
             return _to_entity(row)
 
     async def delete(self, document_id: UUID) -> None:

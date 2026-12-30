@@ -21,6 +21,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any, BinaryIO
 
+from app.domain.ingestion.loaders.tabular import TabularTable
+
 
 @dataclass(slots=True)
 class RawDocument:
@@ -28,13 +30,18 @@ class RawDocument:
 
     `metadata` always carries at least `source` (the original filename) and
     `file_type` (its lowercased extension); individual loaders may add more
-    (e.g. a future `PdfLoader` adding `page_count`, `ExcelLoader`/`CsvLoader`
-    adding the `schema_json`-shaped column info `tabular-qa-engineer`'s
-    stories consume).
+    (e.g. `PdfLoader` adds `page_count`).
+
+    `schema` describes the tables of a tabular file, in the shape documented in
+    `app.domain.ingestion.loaders.tabular`; it is stored as
+    `Document.schema_json`. `tables` holds the same tables with all their rows
+    (STORY-029). Every other loader leaves both `None`.
     """
 
     content: str
     metadata: dict[str, Any] = field(default_factory=dict)
+    schema: dict[str, Any] | None = None
+    tables: list[TabularTable] | None = None
 
 
 class BaseLoader(ABC):

@@ -32,13 +32,19 @@ template files in sync in one pass.
 | `llm` | `model` | Model name passed to the active provider | `gpt-4o-mini` |
 | `llm` | `temperature` | Generation temperature | `0.2` |
 | `llm` | `max_tokens` | Generation max tokens | `1024` |
+| `llm` | `embedding_active` | Which `IEmbeddingProvider` is active, independent of `llm.active` (STORY-016). Changing it, or `embedding_model`, makes already stored vectors incompatible: documents must be re-embedded | `openai` (only option so far) |
 | `llm` | `embedding_model` | Model name for `IEmbeddingProvider` | `text-embedding-3-small` |
 | `payment` | `active` | Which `IPaymentProvider` is active | `stripe` (`stripe` \| `razorpay` \| `paypal`) |
 | `vectorstore` | `active` | Which `IVectorStore` is active | `qdrant` |
+| `retrieval` | `top_k` | How many chunks are retrieved and put in the prompt for each chat question; must be at least 1 (STORY-023) | `5` |
+| `safety` | `max_message_length` | Max characters in a chat message, not counting whitespace around it; must be at least 1 (STORY-036). Not applied until the safety pipeline is wired into chat (STORY-044) | `4000` |
 | `safety` | `rate_limit.requests_per_minute` | Token-bucket limit (STORY-041) | `60` |
 | `safety` | `moderation.active` | Which `IModerationProvider` is active | `openai` |
 | `ingestion` | `max_upload_size_bytes` | Max accepted size for `POST /api/documents/upload` (STORY-010) | `20971520` (20 MiB) |
 | `ingestion` | `allowed_extensions` | Allow-listed file extensions the upload endpoint accepts (STORY-010) | `[".txt", ".pdf", ".docx", ".xlsx", ".csv"]` |
+| `ingestion` | `chunking.chunk_size` | Max characters per text chunk, for every file type without an override (STORY-015) | `1000` |
+| `ingestion` | `chunking.chunk_overlap` | Max characters repeated between neighbouring chunks; must be smaller than the chunk size (STORY-015) | `200` |
+| `ingestion` | `chunking.by_file_type.<ext>.chunk_size`/`.chunk_overlap` | Per-file-type override of either value. `<ext>` has **no leading dot** (`pdf`, not `.pdf`), because dots are path separators in MongoDB; omitted values inherit the two defaults above (STORY-015) | `{}` (no overrides) |
 | — | `config_cache_ttl_seconds` | `ConfigService` in-process cache TTL | `30` |
 
 Credentials/secrets are **never** stored here, even for an "active" provider — see below.
@@ -49,9 +55,12 @@ Credentials/secrets are **never** stored here, even for an "active" provider —
 |---|---|
 | `APP_ENV`, `APP_SECRET_KEY`, `APP_LOG_LEVEL` | App bootstrap + JWT signing key |
 | `DB_ACTIVE`, `STORAGE_ACTIVE`, `LLM_ACTIVE`, `PAYMENT_ACTIVE`, `VECTORSTORE_ACTIVE`, `SAFETY_MODERATION_ACTIVE` | `ConfigService` layer-2/3 fallback for the matching `system_config` `*.active` key when the Mongo document has no value for that section (STORY-003) |
-| `LLM_MODEL`, `LLM_TEMPERATURE`, `LLM_MAX_TOKENS`, `LLM_EMBEDDING_MODEL` | `ConfigService` fallback for `llm.*` tunables |
+| `LLM_MODEL`, `LLM_TEMPERATURE`, `LLM_MAX_TOKENS`, `LLM_EMBEDDING_ACTIVE`, `LLM_EMBEDDING_MODEL` | `ConfigService` fallback for `llm.*` tunables |
+| `RETRIEVAL_TOP_K` | `ConfigService` fallback for `retrieval.top_k` (STORY-023) |
+| `SAFETY_MAX_MESSAGE_LENGTH` | `ConfigService` fallback for `safety.max_message_length` (STORY-036) |
 | `SAFETY_RATE_LIMIT_RPM` | `ConfigService` fallback for `safety.rate_limit.requests_per_minute` |
 | `INGESTION_MAX_UPLOAD_SIZE_BYTES`, `INGESTION_ALLOWED_EXTENSIONS` | `ConfigService` fallback for `ingestion.max_upload_size_bytes`/`ingestion.allowed_extensions` (STORY-010) |
+| `INGESTION_CHUNK_SIZE`, `INGESTION_CHUNK_OVERLAP` | `ConfigService` fallback for `ingestion.chunking.chunk_size`/`chunk_overlap` (STORY-015); per-file-type overrides are `system_config`-only |
 | `CONFIG_CACHE_TTL_SECONDS` | `ConfigService` in-process cache TTL (seconds) — also documented as `system_config.config_cache_ttl_seconds`'s default |
 | `POSTGRES_HOST/PORT/DB/USER/PASSWORD` | Postgres connection (SQLAlchemy async) |
 | `MONGO_URI`, `MONGO_DB` | Mongo connection (Motor) — also where `system_config` itself lives |
@@ -73,10 +82,10 @@ Credentials/secrets are **never** stored here, even for an "active" provider —
 `app/workers/celery_app.py` reads `WORKER_TASK_MAX_RETRIES`/`WORKER_TASK_RETRY_BACKOFF_SECONDS`/
 `WORKER_TASK_RETRY_BACKOFF_MAX_SECONDS`/`WORKER_DEAD_LETTER_REDIS_KEY` from `Settings` **only** —
 not layered through `system_config`/`ConfigService`, unlike most other tunables in this doc. This is a
-deliberate simplification: `ConfigService.get()` is a coroutine (Motor-backed), and Celery's default
-worker execution model is synchronous, so there's no established async-to-sync bridge in this codebase
-yet to read Mongo-backed config from inside a task. The values are read once, at worker process import
-time, exactly like a connection string. Revisit this if/when a story needs the retry policy to change
+deliberate simplification: `ConfigService.get()` is a coroutine (Motor-backed), while these values are
+needed synchronously, when tasks are declared at worker process import time. They are read once there,
+exactly like a connection string. (Task *bodies* can read `ConfigService`: since STORY-015 they run async
+code through `app.workers.async_bridge.run_async`.) Revisit this if/when a story needs the retry policy to change
 without a worker restart.
 
 ## Why the split

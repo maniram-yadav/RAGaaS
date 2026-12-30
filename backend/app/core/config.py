@@ -66,6 +66,7 @@ def _default_llm_section(settings: Settings) -> dict[str, Any]:
         "model": settings.llm_model,
         "temperature": settings.llm_temperature,
         "max_tokens": settings.llm_max_tokens,
+        "embedding_active": settings.llm_embedding_active,
         "embedding_model": settings.llm_embedding_model,
     }
 
@@ -78,8 +79,13 @@ def _default_vectorstore_section(settings: Settings) -> dict[str, Any]:
     return {"active": settings.vectorstore_active}
 
 
+def _default_retrieval_section(settings: Settings) -> dict[str, Any]:
+    return {"top_k": settings.retrieval_top_k}
+
+
 def _default_safety_section(settings: Settings) -> dict[str, Any]:
     return {
+        "max_message_length": settings.safety_max_message_length,
         "rate_limit": {"requests_per_minute": settings.safety_rate_limit_rpm},
         "moderation": {"active": settings.safety_moderation_active},
     }
@@ -94,6 +100,11 @@ def _default_ingestion_section(settings: Settings) -> dict[str, Any]:
     return {
         "max_upload_size_bytes": settings.ingestion_max_upload_size_bytes,
         "allowed_extensions": allowed_extensions,
+        "chunking": {
+            "chunk_size": settings.ingestion_chunk_size,
+            "chunk_overlap": settings.ingestion_chunk_overlap,
+            "by_file_type": {},
+        },
     }
 
 
@@ -106,6 +117,7 @@ SECTION_DEFAULT_BUILDERS: dict[str, Callable[[Settings], dict[str, Any]]] = {
     "llm": _default_llm_section,
     "payment": _default_payment_section,
     "vectorstore": _default_vectorstore_section,
+    "retrieval": _default_retrieval_section,
     "safety": _default_safety_section,
     "ingestion": _default_ingestion_section,
 }

@@ -5,7 +5,10 @@ from __future__ import annotations
 import pytest
 
 from app.domain.ingestion.errors import UnsupportedFileTypeError
+from app.domain.ingestion.loaders.base import BaseLoader
+from app.domain.ingestion.loaders.csv_loader import CsvLoader
 from app.domain.ingestion.loaders.docx_loader import DocxLoader
+from app.domain.ingestion.loaders.excel_loader import ExcelLoader
 from app.domain.ingestion.loaders.factory import LoaderFactory
 from app.domain.ingestion.loaders.pdf_loader import PdfLoader
 from app.domain.ingestion.loaders.text_loader import TextLoader
@@ -58,13 +61,23 @@ def test_get_loader_is_case_insensitive_for_docx() -> None:
     assert isinstance(loader, DocxLoader)
 
 
-def test_get_loader_raises_for_an_unregistered_extension() -> None:
-    # `.xlsx` isn't registered until STORY-026 — stands in for "any not-yet-
-    # supported extension" here.
-    with pytest.raises(UnsupportedFileTypeError) as exc_info:
-        LoaderFactory.get_loader(".xlsx")
+@pytest.mark.parametrize(
+    ("extension", "loader_type"),
+    [(".xlsx", ExcelLoader), (".XLSX", ExcelLoader), (".csv", CsvLoader), (".CSV", CsvLoader)],
+)
+def test_get_loader_returns_the_tabular_loaders(
+    extension: str, loader_type: type[BaseLoader]
+) -> None:
+    assert isinstance(LoaderFactory.get_loader(extension), loader_type)
 
-    assert exc_info.value.extension == ".xlsx"
+
+def test_get_loader_raises_for_an_unregistered_extension() -> None:
+    # Was `.xlsx` until STORY-026 registered it; stands in for any extension
+    # without a loader.
+    with pytest.raises(UnsupportedFileTypeError) as exc_info:
+        LoaderFactory.get_loader(".pptx")
+
+    assert exc_info.value.extension == ".pptx"
 
 
 def test_get_loader_raises_for_a_completely_unknown_extension() -> None:

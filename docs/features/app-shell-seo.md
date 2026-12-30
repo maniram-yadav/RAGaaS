@@ -10,23 +10,18 @@ Implements the Next.js 15 App Router shell described in plan §9: the three rout
 authenticated app, behind a guard) — plus the SEO primitives (`generateMetadata` per page,
 `sitemap.xml`/`robots.txt` metadata routes) and the shared design system (Tailwind design tokens +
 `components/ui` primitives) that every later frontend story builds on. This story only owns
-structure/shell/styling; no route calls a real backend endpoint yet (auth wiring is STORY-024, chat is
-STORY-025, billing is STORY-058).
+structure/shell/styling. Auth was wired up later in STORY-024 (see [auth-ui.md](auth-ui.md)); chat is
+STORY-025 and billing is STORY-058.
 
 ## Interfaces / contracts
 
 - Route group pages (Server Components, no `"use client"` unless noted):
   - `app/(marketing)/layout.tsx`, `app/(marketing)/page.tsx` (home), `app/(marketing)/pricing/page.tsx`,
     `app/(marketing)/about/page.tsx` — each page exports `generateMetadata(): Metadata`.
-  - `app/(auth)/layout.tsx`, `app/(auth)/login/page.tsx`, `app/(auth)/signup/page.tsx` — static form
-    shells (`noindex` via `generateMetadata`'s `robots` field); submit buttons are `disabled` pending
-    STORY-024's real handlers.
-  - `app/(portal)/layout.tsx` and `app/(portal)/dashboard/page.tsx`. The layout calls
-    `isAuthenticatedPlaceholder(): boolean` (in `lib/portal-auth-guard.ts` — Next.js 15 rejects custom
-    named exports from `layout.tsx`/`page.tsx` files against the generated route types, so the guard
-    lives in its own module), currently a stub that always returns `true`; the layout wraps children in
-    a `redirect("/login")` guard for when it doesn't — replaced by a real session/auth-context check in
-    STORY-024.
+  - `app/(auth)/layout.tsx`, `app/(auth)/login/page.tsx`, `app/(auth)/signup/page.tsx` — `noindex` via
+    `generateMetadata`'s `robots` field. The forms come from `features/auth/` (STORY-024).
+  - `app/(portal)/layout.tsx` and `app/(portal)/dashboard/page.tsx`. The layout's session guard is
+    described in [auth-ui.md](auth-ui.md); it replaced this story's always-allow placeholder.
 - SEO metadata routes (Next.js file conventions, resolve to `/sitemap.xml` and `/robots.txt`):
   - `app/sitemap.ts` — default export `sitemap(): MetadataRoute.Sitemap`, lists the three public
     `(marketing)` URLs.
@@ -48,7 +43,7 @@ STORY-025, billing is STORY-058).
 - `NEXT_PUBLIC_SITE_URL` (new, added via `add-config-key` for this story) — canonical frontend origin
   used by `app/sitemap.ts`/`app/robots.ts` to build absolute URLs; defaults to `http://localhost:3000`
   in code if unset.
-- `NEXT_PUBLIC_API_BASE_URL` (existing, unused by this story — no route here calls the backend yet).
+- `NEXT_PUBLIC_API_BASE_URL` (existing, unused by this story; used by STORY-024's auth route handlers).
 
 See [docs/reference/configuration.md](../reference/configuration.md) for the full precedence rule and
 both keys' entries.
@@ -60,8 +55,7 @@ both keys' entries.
   `frontend/tests/route-groups.test.tsx` (updated to match this story's page content).
 - Run with: `cd frontend && npm test` (Vitest + React Testing Library, jsdom environment).
 - Covers: every route group page renders without throwing; `generateMetadata` returns a title/
-  description (and `robots: { index: false }` for the `(auth)` pages); the `(portal)` placeholder guard's
-  current always-allow behavior and that the layout renders its children; `sitemap()`/`robots()` return
+  description (and `robots: { index: false }` for the `(auth)` pages); `sitemap()`/`robots()` return
   well-formed absolute URLs and the expected allow/disallow rules; each `components/ui` primitive's
   rendering, variant/size classes, empty-state behavior (`Table`), and interaction behavior (`Button`
   click, `Modal` open/close via backdrop click/Escape key).

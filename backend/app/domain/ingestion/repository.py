@@ -14,6 +14,7 @@ by `org_id` — no query here may cross tenant boundaries.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Any
 from uuid import UUID
 
 from app.domain.ingestion.entities import Document, DocumentStatus
@@ -39,12 +40,33 @@ class IDocumentRepository(ABC):
         """
 
     @abstractmethod
-    async def update_status(self, document_id: UUID, status: DocumentStatus) -> Document:
+    async def update_status(
+        self, document_id: UUID, status: DocumentStatus, error_reason: str | None = None
+    ) -> Document:
         """Update `document_id`'s status and return the stored entity.
+
+        `error_reason` replaces the stored one, so omitting it clears the
+        reason of an earlier failure.
+
+        `DocumentStatus.DELETING` is final: such a document counts as already
+        gone for every other status. The check and the write must be one
+        atomic step, because deletion relies on it to stop a running worker.
 
         Raises:
             app.domain.ingestion.errors.DocumentNotFoundError: if
-                `document_id` doesn't exist.
+                `document_id` doesn't exist, or is being deleted and `status`
+                isn't `DocumentStatus.DELETING`.
+        """
+
+    @abstractmethod
+    async def update_schema(
+        self, document_id: UUID, org_id: str, schema_json: dict[str, Any]
+    ) -> Document:
+        """Replace the document's `schema_json` and return the stored entity.
+
+        Raises:
+            app.domain.ingestion.errors.DocumentNotFoundError: if `org_id` has
+                no document `document_id`, or it is being deleted.
         """
 
     @abstractmethod

@@ -2,13 +2,14 @@
 
 Multipart upload plus the basic CRUD surface from plan §7
 (`POST /upload`, `GET`, `GET /{id}`, `DELETE /{id}`). Depends only on
-`IStorageService`/`IDocumentRepository` (resolved via `StorageFactory`/
-`RepositoryFactory`) and `ConfigService` — never a concrete storage/repository
-implementation (Dependency Inversion).
+`IStorageService`/`IDocumentRepository`/`IVectorStore` (resolved via
+`StorageFactory`/`RepositoryFactory`/`VectorStoreFactory`) and `ConfigService`
+— never a concrete implementation (Dependency Inversion).
 
-Out of scope here (per the story): actually parsing/loading a document's
-*content* (STORY-011+) and enqueuing background processing (STORY-015) — a
-freshly uploaded `Document` stays in `DocumentStatus.UPLOADED`.
+A successful upload is answered while the `Document` is still
+`DocumentStatus.UPLOADED`; parsing/chunking its content happens in the
+background `process_document` Celery task enqueued here (STORY-015), so
+clients poll `GET /{id}` to follow the status.
 
 Multi-tenancy: every query is scoped by the caller's `org_id`. `list_by_org`
 filters at the query level; `get`/`delete` 404 (never leak existence) for a
@@ -20,6 +21,9 @@ instead, keeping isolation meaningful without a real `Organization` model.
 
 from __future__ import annotations
 
+import asyncio
+import logging
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -27,10 +31,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, org_id_for
 from app.core.config import ConfigService, get_config_service
 from app.core.repository_factory import RepositoryFactory, get_repository_factory
 from app.core.storage_factory import StorageFactory, get_storage_factory
+from app.core.vector_store_factory import VectorStoreFactory, get_vector_store_factory
 from app.domain.ingestion.entities import Document, DocumentStatus
 from app.domain.ingestion.errors import (
     DocumentNotFoundError,
@@ -39,9 +44,13 @@ from app.domain.ingestion.errors import (
 )
 from app.domain.ingestion.repository import IDocumentRepository
 from app.domain.ingestion.upload_validation import validate_upload
+from app.domain.processing import IVectorStore, VectorStoreError
 from app.domain.storage.errors import StorageObjectNotFoundError
 from app.domain.storage.service import IStorageService
 from app.domain.users.entities import User
+from app.workers import ingestion_tasks
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 
@@ -80,11 +89,6 @@ class DocumentResponse(BaseModel):
         )
 
 
-def _org_id_for(user: User) -> str:
-    """The tenant scope for `user`'s documents (see module docstring)."""
-    return user.org_id or str(user.id)
-
-
 async def get_document_repository(
     repository_factory: RepositoryFactory = Depends(get_repository_factory),
 ) -> IDocumentRepository:
@@ -97,6 +101,21 @@ async def get_storage_service(
 ) -> IStorageService:
     """Resolve the active `IStorageService`."""
     return await storage_factory.get_storage_service()
+
+
+async def get_vector_store(
+    vector_store_factory: VectorStoreFactory = Depends(get_vector_store_factory),
+) -> IVectorStore:
+    """Resolve the active `IVectorStore`."""
+    return await vector_store_factory.get()
+
+
+def get_document_processing_enqueuer() -> Callable[[str], Any]:
+    """The callable that queues a document id for background processing.
+
+    A dependency so tests can substitute a recorder and never need a broker.
+    """
+    return ingestion_tasks.process_document.delay
 
 
 async def _read_capped(file: UploadFile, cap: int) -> bytes:
@@ -125,12 +144,14 @@ async def upload_document(
     document_repository: IDocumentRepository = Depends(get_document_repository),
     storage_service: IStorageService = Depends(get_storage_service),
     config_service: ConfigService = Depends(get_config_service),
+    enqueue_processing: Callable[[str], Any] = Depends(get_document_processing_enqueuer),
 ) -> DocumentResponse:
-    """Validate, store, and record metadata for an uploaded file.
+    """Validate, store, and record an uploaded file, then queue its processing.
 
     Rejects an oversized or disallowed file type with a clear 4xx before
-    anything is persisted. Does not enqueue background processing
-    (STORY-015) — the created `Document` stays `DocumentStatus.UPLOADED`.
+    anything is persisted. If the broker is unreachable the upload itself
+    still stands, but the document is marked `DocumentStatus.FAILED` rather
+    than left waiting for a task that was never queued.
     """
     ingestion_section = await config_service.get("ingestion")
     max_size_bytes = int(
@@ -162,13 +183,23 @@ async def upload_document(
     storage_uri = await storage_service.save(filename, content)
 
     document = Document(
-        org_id=_org_id_for(current_user),
+        org_id=org_id_for(current_user),
         filename=filename,
         file_type=extension,
         storage_uri=storage_uri,
         uploaded_by=current_user.id,
     )
     created = await document_repository.create(document)
+    try:
+        # Publishing is blocking network I/O, so keep it off the event loop.
+        await asyncio.to_thread(enqueue_processing, str(created.id))
+    except Exception:
+        logger.exception("Could not enqueue processing of document %s", created.id)
+        created = await document_repository.update_status(
+            created.id,
+            DocumentStatus.FAILED,
+            error_reason="The document could not be queued for processing",
+        )
     return DocumentResponse.from_domain(created)
 
 
@@ -178,7 +209,7 @@ async def list_documents(
     document_repository: IDocumentRepository = Depends(get_document_repository),
 ) -> list[DocumentResponse]:
     """List every document belonging to the caller's org."""
-    documents = await document_repository.list_by_org(_org_id_for(current_user))
+    documents = await document_repository.list_by_org(org_id_for(current_user))
     return [DocumentResponse.from_domain(document) for document in documents]
 
 
@@ -190,7 +221,7 @@ async def get_document(
 ) -> DocumentResponse:
     """Fetch one document, 404ing (never leaking existence) for another org's document."""
     document = await document_repository.get_by_id(document_id)
-    if document is None or document.org_id != _org_id_for(current_user):
+    if document is None or document.org_id != org_id_for(current_user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     return DocumentResponse.from_domain(document)
 
@@ -201,14 +232,36 @@ async def delete_document(
     current_user: User = Depends(get_current_user),
     document_repository: IDocumentRepository = Depends(get_document_repository),
     storage_service: IStorageService = Depends(get_storage_service),
+    vector_store: IVectorStore = Depends(get_vector_store),
 ) -> None:
-    """Delete a document's metadata and its stored file.
+    """Delete a document's vectors, its stored file and its metadata.
 
     404s (never leaking existence) for another org's document.
+
+    The order matters. `DocumentStatus.DELETING` comes first: from then on a
+    worker still processing the document can't finish it and removes whatever
+    it stored. The row goes last, so if any step fails the document is still
+    listed and the same request can be repeated.
     """
     document = await document_repository.get_by_id(document_id)
-    if document is None or document.org_id != _org_id_for(current_user):
+    if document is None or document.org_id != org_id_for(current_user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
+
+    try:
+        await document_repository.update_status(document_id, DocumentStatus.DELETING)
+    except DocumentNotFoundError as exc:  # A concurrent request deleted it first.
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Document not found"
+        ) from exc
+
+    try:
+        await vector_store.delete(document.id, document.org_id)
+    except VectorStoreError as exc:
+        logger.exception("Could not delete the vectors of document %s", document_id)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The document could not be deleted. Please try again.",
+        ) from exc
 
     try:
         await storage_service.delete(document.storage_uri)

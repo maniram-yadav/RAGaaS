@@ -12,6 +12,7 @@ storage_uri, schema_json[nullable], status, uploaded_by, created_at)``.
 needed, and callers that compare `status` against a plain string keep
 working. ``schema_json`` is a nullable free-form mapping — populated by the
 Excel/Csv loaders (STORY-026); every other loader leaves it `None`.
+``error_reason`` (not in the plan) says why a `FAILED` document failed.
 """
 
 from __future__ import annotations
@@ -35,6 +36,8 @@ class DocumentStatus(str, Enum):
     PROCESSING = "processing"
     READY = "ready"
     FAILED = "failed"
+    #: Being deleted. Final: a delete that fails halfway stays here until retried.
+    DELETING = "deleting"
 
 
 def _utcnow() -> datetime:
@@ -53,4 +56,5 @@ class Document:
     id: UUID = field(default_factory=uuid4)
     schema_json: dict[str, Any] | None = None
     status: DocumentStatus = DocumentStatus.UPLOADED
+    error_reason: str | None = None
     created_at: datetime = field(default_factory=_utcnow)

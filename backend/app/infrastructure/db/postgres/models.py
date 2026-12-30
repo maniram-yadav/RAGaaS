@@ -2,7 +2,10 @@
 
 `UserModel` is the persistence-layer mapping for `app.domain.users.entities.User`.
 `DocumentModel` is the persistence-layer mapping for
-`app.domain.ingestion.entities.Document` (STORY-009). Both intentionally live
+`app.domain.ingestion.entities.Document` (STORY-009). `ConversationModel` and
+`MessageModel` map `app.domain.chat.entities` (STORY-022), and
+`TabularColumnProfileModel` maps `app.domain.processing.column_profile`
+(STORY-027). `TabularRowModel` holds the rows of `ITabularStore` (STORY-029). All intentionally live
 here (infra), not in `app/domain/**` — the domain layer stays framework-free
 (Dependency Inversion). Conversion between an ORM row and its domain entity
 happens in the matching `Postgres*Repository`.
@@ -14,7 +17,8 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, ForeignKey, String, func
+from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -67,9 +71,132 @@ class DocumentModel(Base):
     # leaves this `NULL`.
     schema_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, server_default="uploaded")
+    # Why processing failed; `NULL` unless `status` is "failed".
+    error_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     uploaded_by: Mapped[uuid.UUID] = mapped_column(
         PG_UUID(as_uuid=True), ForeignKey("users.id"), nullable=False
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ConversationModel(Base):
+    """`conversations` table — mirrors the plan's `Conversation` entity (§6)."""
+
+    __tablename__ = "conversations"
+    # Serves `list_conversations`: filter by org and user, sort by activity.
+    __table_args__ = (
+        Index("ix_conversations_org_id_user_id_updated_at", "org_id", "user_id", "updated_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    # Not a foreign key yet, like `DocumentModel.org_id`.
+    org_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("users.id"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class MessageModel(Base):
+    """`messages` table — mirrors the plan's `Message` entity (§6)."""
+
+    __tablename__ = "messages"
+    __table_args__ = (
+        Index("ix_messages_conversation_id_created_at", "conversation_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    conversation_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False
+    )
+    role: Mapped[str] = mapped_column(String(32), nullable=False)
+    content_markdown: Mapped[str] = mapped_column(Text, nullable=False)
+    intent: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # `none_as_null`: without it, `None` is stored as the JSON value `null`,
+    # which `IS NULL` doesn't match.
+    sources_json: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
+    masked_entities_json: Mapped[list[dict[str, Any]] | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
+    tokens_used: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class TabularColumnProfileModel(Base):
+    """`tabular_column_profiles` table — the plan's `TabularColumnProfile` entity (§6)."""
+
+    __tablename__ = "tabular_column_profiles"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
+    )
+    # Keeps the columns in the order of the file; not part of the entity.
+    position: Mapped[int] = mapped_column(Integer, nullable=False)
+    table_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    column_name: Mapped[str] = mapped_column(Text, nullable=False)
+    dtype: Mapped[str] = mapped_column(String(32), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    sample_values: Mapped[list[Any]] = mapped_column(JSON, nullable=False)
+
+    # Also serves lookups by document. The column name is hashed, because an
+    # index entry is limited to about 2,700 bytes and a name may be longer.
+    __table_args__ = (
+        Index(
+            "uq_tabular_column_profiles_document_id_table_name_column_name",
+            "document_id",
+            "table_name",
+            func.md5(column_name),
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+
+class TabularRowModel(Base):
+    """`tabular_rows` table — every row of every spreadsheet, one JSON object each."""
+
+    __tablename__ = "tabular_rows"
+
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
+    )
+    # The sheet of a workbook; `NULL` for a CSV file.
+    table_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The row's position in the file, from 0.
+    row_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Column name -> value.
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+    # The unique index is the key: a primary key can't contain a nullable
+    # column, and a surrogate one would cost a second index on a large table.
+    __mapper_args__ = {"primary_key": [document_id, table_name, row_index]}
+    __table_args__ = (
+        Index(
+            "uq_tabular_rows_document_id_table_name_row_index",
+            "document_id",
+            "table_name",
+            "row_index",
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
     )

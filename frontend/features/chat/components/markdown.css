@@ -1,0 +1,60 @@
+/* Restores the element styles that Tailwind's reset removes. */
+.markdown {
+  @apply space-y-3 break-words;
+}
+.markdown h1 {
+  @apply text-xl font-semibold;
+}
+.markdown h2 {
+  @apply text-lg font-semibold;
+}
+.markdown :is(h3, h4, h5, h6) {
+  @apply font-semibold;
+}
+.markdown ul {
+  @apply list-disc space-y-1 pl-6;
+}
+.markdown ol {
+  @apply list-decimal space-y-1 pl-6;
+}
+.markdown .contains-task-list {
+  @apply list-none pl-0;
+}
+.markdown a {
+  @apply text-brand-600 underline;
+}
+.markdown blockquote {
+  @apply border-l-4 border-neutral-200 pl-4 text-neutral-600;
+}
+.markdown :not(pre) > code {
+  @apply rounded bg-neutral-100 px-1 py-0.5 font-mono text-sm;
+}
+.markdown pre {
+  @apply overflow-x-auto rounded-md border border-neutral-200 bg-neutral-50 p-3 font-mono text-sm;
+}
+.markdown pre code.hljs {
+  @apply bg-transparent p-0;
+}
+.markdown :is(th, td) {
+  @apply border border-neutral-200 px-3 py-1.5 text-left text-sm;
+}
+.markdown th {
+  @apply bg-neutral-50 font-medium;
+}
+.markdown .spreadsheet-result {
+  @apply max-h-96 w-fit max-w-full overflow-auto rounded-md border border-neutral-200;
+}
+.markdown .spreadsheet-result table {
+  /* Collapsed borders would scroll away from under the sticky header. */
+  @apply w-max border-separate border-spacing-0 tabular-nums;
+}
+.markdown .spreadsheet-result :is(th, td) {
+  /* Only long texts wrap, not dates; more columns than fit are scrolled to. */
+  @apply max-w-xs border-0 border-b;
+}
+.markdown .spreadsheet-result th {
+  @apply sticky top-0;
+}
+.markdown .spreadsheet-result tr:last-child td {
+  @apply border-b-0;
+}

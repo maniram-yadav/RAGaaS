@@ -30,6 +30,8 @@
     "model": "gpt-4o-mini",
     "temperature": 0.2,
     "max_tokens": 1024,
+    "embedding_active": "openai",
+    "_embedding_active_options": ["openai"],
     "embedding_model": "text-embedding-3-small"
   },
 
@@ -43,7 +45,12 @@
     "_active_options": ["qdrant"]
   },
 
+  "retrieval": {
+    "top_k": 5
+  },
+
   "safety": {
+    "max_message_length": 4000,
     "rate_limit": {
       "requests_per_minute": 60
     },
@@ -54,7 +61,15 @@
 
   "ingestion": {
     "max_upload_size_bytes": 20971520,
-    "allowed_extensions": [".txt", ".pdf", ".docx", ".xlsx", ".csv"]
+    "allowed_extensions": [".txt", ".pdf", ".docx", ".xlsx", ".csv"],
+    "chunking": {
+      "chunk_size": 1000,
+      "chunk_overlap": 200,
+      "by_file_type": {},
+      "_by_file_type_example": {
+        "pdf": { "chunk_size": 1200, "chunk_overlap": 150 }
+      }
+    }
   },
 
   "config_cache_ttl_seconds": 30

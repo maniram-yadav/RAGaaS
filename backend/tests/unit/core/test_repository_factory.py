@@ -18,14 +18,23 @@ import pytest
 # `_restore_registry`/`_restore_document_registry` autouse fixtures below take
 # their baseline snapshot), so every test in this module starts from the same
 # real registered state.
+import app.infrastructure.db.postgres.conversation_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.document_repository  # noqa: E402,F401
+import app.infrastructure.db.postgres.tabular_profile_repository  # noqa: E402,F401
+import app.infrastructure.db.postgres.tabular_store  # noqa: E402,F401
 import app.infrastructure.db.postgres.user_repository  # noqa: E402,F401
 from app.core.config import ConfigService
 from app.core.repository_factory import (
+    CONVERSATION_REPOSITORY_REGISTRY,
     DOCUMENT_REPOSITORY_REGISTRY,
+    TABULAR_PROFILE_REPOSITORY_REGISTRY,
+    TABULAR_STORE_REGISTRY,
     USER_REPOSITORY_REGISTRY,
     RepositoryFactory,
+    register_conversation_repository,
     register_document_repository,
+    register_tabular_profile_repository,
+    register_tabular_store,
     register_user_repository,
 )
 
@@ -65,6 +74,30 @@ def _restore_document_registry() -> Iterator[None]:
     yield
     DOCUMENT_REPOSITORY_REGISTRY.clear()
     DOCUMENT_REPOSITORY_REGISTRY.update(original)
+
+
+@pytest.fixture(autouse=True)
+def _restore_conversation_registry() -> Iterator[None]:
+    original = dict(CONVERSATION_REPOSITORY_REGISTRY)
+    yield
+    CONVERSATION_REPOSITORY_REGISTRY.clear()
+    CONVERSATION_REPOSITORY_REGISTRY.update(original)
+
+
+@pytest.fixture(autouse=True)
+def _restore_tabular_profile_registry() -> Iterator[None]:
+    original = dict(TABULAR_PROFILE_REPOSITORY_REGISTRY)
+    yield
+    TABULAR_PROFILE_REPOSITORY_REGISTRY.clear()
+    TABULAR_PROFILE_REPOSITORY_REGISTRY.update(original)
+
+
+@pytest.fixture(autouse=True)
+def _restore_tabular_store_registry() -> Iterator[None]:
+    original = dict(TABULAR_STORE_REGISTRY)
+    yield
+    TABULAR_STORE_REGISTRY.clear()
+    TABULAR_STORE_REGISTRY.update(original)
 
 
 def test_postgres_is_registered_by_default() -> None:
@@ -147,3 +180,63 @@ async def test_get_document_repository_raises_for_unregistered_backend() -> None
 
     with pytest.raises(ValueError, match="does-not-exist"):
         await factory.get_document_repository()
+
+
+@pytest.mark.asyncio
+async def test_get_conversation_repository_dispatches_by_active_backend() -> None:
+    postgres_builder = CONVERSATION_REPOSITORY_REGISTRY["postgres"]
+    fake = object()
+    register_conversation_repository("fake")(lambda: fake)  # type: ignore[arg-type,return-value]
+
+    factory = RepositoryFactory(config_service=_FakeConfigService(active="fake"))
+
+    assert await factory.get_conversation_repository() is fake
+    assert CONVERSATION_REPOSITORY_REGISTRY["postgres"] is postgres_builder
+
+
+@pytest.mark.asyncio
+async def test_get_conversation_repository_raises_for_unregistered_backend() -> None:
+    factory = RepositoryFactory(config_service=_FakeConfigService(active="does-not-exist"))
+
+    with pytest.raises(ValueError, match="does-not-exist"):
+        await factory.get_conversation_repository()
+
+
+@pytest.mark.asyncio
+async def test_get_tabular_profile_repository_dispatches_by_active_backend() -> None:
+    postgres_builder = TABULAR_PROFILE_REPOSITORY_REGISTRY["postgres"]
+    fake = object()
+    register_tabular_profile_repository("fake")(lambda: fake)  # type: ignore[arg-type,return-value]
+
+    factory = RepositoryFactory(config_service=_FakeConfigService(active="fake"))
+
+    assert await factory.get_tabular_profile_repository() is fake
+    assert TABULAR_PROFILE_REPOSITORY_REGISTRY["postgres"] is postgres_builder
+
+
+@pytest.mark.asyncio
+async def test_get_tabular_profile_repository_raises_for_unregistered_backend() -> None:
+    factory = RepositoryFactory(config_service=_FakeConfigService(active="does-not-exist"))
+
+    with pytest.raises(ValueError, match="does-not-exist"):
+        await factory.get_tabular_profile_repository()
+
+
+@pytest.mark.asyncio
+async def test_get_tabular_store_dispatches_by_active_backend() -> None:
+    postgres_builder = TABULAR_STORE_REGISTRY["postgres"]
+    fake = object()
+    register_tabular_store("fake")(lambda: fake)  # type: ignore[arg-type,return-value]
+
+    factory = RepositoryFactory(config_service=_FakeConfigService(active="fake"))
+
+    assert await factory.get_tabular_store() is fake
+    assert TABULAR_STORE_REGISTRY["postgres"] is postgres_builder
+
+
+@pytest.mark.asyncio
+async def test_get_tabular_store_raises_for_unregistered_backend() -> None:
+    factory = RepositoryFactory(config_service=_FakeConfigService(active="does-not-exist"))
+
+    with pytest.raises(ValueError, match="does-not-exist"):
+        await factory.get_tabular_store()

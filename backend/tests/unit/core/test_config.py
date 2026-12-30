@@ -137,6 +137,14 @@ async def test_storage_section_default_reflects_settings() -> None:
     assert result["s3"] == {"bucket": "my-bucket", "region": "us-east-1"}
 
 
+@pytest.mark.asyncio
+async def test_safety_section_default_reflects_settings() -> None:
+    settings = _settings(safety_max_message_length=123)
+    service = ConfigService(collection=FakeSystemConfigCollection(), settings=settings)
+
+    assert (await service.get("safety"))["max_message_length"] == 123
+
+
 # --- TTL cache -------------------------------------------------------------
 
 

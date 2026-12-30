@@ -21,6 +21,7 @@ strings, the JWT signing key, ...).
 
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -68,6 +69,9 @@ class Settings(BaseSettings):
     qdrant_url: str = "http://localhost:6333"
     qdrant_api_key: str = ""
 
+    # --- LLM / embedding provider credentials ---
+    openai_api_key: SecretStr = SecretStr("")
+
     # --- Auth ---
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 15
@@ -88,17 +92,23 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     llm_temperature: float = 0.2
     llm_max_tokens: int = 1024
+    llm_embedding_active: str = "openai"
     llm_embedding_model: str = "text-embedding-3-small"
 
     payment_active: str = "stripe"
 
     vectorstore_active: str = "qdrant"
 
+    retrieval_top_k: int = 5
+
+    safety_max_message_length: int = 4000
     safety_rate_limit_rpm: int = 60
     safety_moderation_active: str = "openai"
 
     ingestion_max_upload_size_bytes: int = 20_971_520
     ingestion_allowed_extensions: str = ".txt,.pdf,.docx,.xlsx,.csv"
+    ingestion_chunk_size: int = 1000
+    ingestion_chunk_overlap: int = 200
 
     config_cache_ttl_seconds: int = 30
 

@@ -4,11 +4,13 @@
  * by tests/app/*.test.tsx.
  */
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import MarketingHomePage from "../app/(marketing)/page";
 import AuthLoginPage from "../app/(auth)/login/page";
 import PortalDashboardPage from "../app/(portal)/dashboard/page";
+
+vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), refresh: vi.fn() }) }));
 
 describe("route group placeholder/shell pages", () => {
   it("renders the (marketing) home page", () => {
