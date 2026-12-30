@@ -1,6 +1,7 @@
 """Processing domain: chunkers, embedders, column profiler."""
 
 from app.domain.processing.chunking import ChunkingConfig, ChunkingSettings, DocumentChunk
+from app.domain.processing.column_profile import ITabularProfileRepository, TabularColumnProfile
 from app.domain.processing.embedding import IEmbeddingProvider, Vector
 from app.domain.processing.errors import (
     EmbeddingProviderError,
@@ -21,9 +22,11 @@ __all__ = [
     "DocumentChunk",
     "EmbeddingProviderError",
     "IEmbeddingProvider",
+    "ITabularProfileRepository",
     "IVectorStore",
     "InvalidChunkingConfigError",
     "ScoredChunk",
+    "TabularColumnProfile",
     "TabularProcessingPipeline",
     "TextProcessingPipeline",
     "Vector",

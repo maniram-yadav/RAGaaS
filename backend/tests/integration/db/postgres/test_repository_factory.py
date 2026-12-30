@@ -8,6 +8,7 @@ real Postgres container.
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -16,6 +17,9 @@ from app.core.repository_factory import RepositoryFactory
 from app.domain.ingestion.entities import Document
 from app.domain.users.entities import User
 from app.infrastructure.db.postgres.document_repository import PostgresDocumentRepository
+from app.infrastructure.db.postgres.tabular_profile_repository import (
+    PostgresTabularProfileRepository,
+)
 from app.infrastructure.db.postgres.user_repository import PostgresUserRepository
 
 
@@ -97,3 +101,14 @@ async def test_get_document_repository_raises_for_unknown_backend() -> None:
 
     with pytest.raises(ValueError, match="not-a-real-backend"):
         await factory.get_document_repository()
+
+
+async def test_get_tabular_profile_repository_returns_working_postgres_repo(
+    fresh_global_postgres_sessionmaker_cache: None,
+) -> None:
+    factory = RepositoryFactory(config_service=_FixedDbConfigService(active="postgres"))
+
+    repo = await factory.get_tabular_profile_repository()
+
+    assert isinstance(repo, PostgresTabularProfileRepository)
+    assert await repo.get_by_document(uuid4(), "org-factory") == []

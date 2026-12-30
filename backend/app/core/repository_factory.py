@@ -21,6 +21,7 @@ from importlib import import_module
 from app.core.config import ConfigService, get_config_service
 from app.domain.chat.repository import IConversationRepository
 from app.domain.ingestion.repository import IDocumentRepository
+from app.domain.processing.column_profile import ITabularProfileRepository
 from app.domain.users.repository import IUserRepository
 
 UserRepositoryBuilder = Callable[[], IUserRepository]
@@ -111,12 +112,38 @@ _CONVERSATION_REPOSITORY_MODULES: tuple[str, ...] = (
 )
 
 
+TabularProfileRepositoryBuilder = Callable[[], ITabularProfileRepository]
+
+#: backend name (matches `system_config.db.active`) -> zero-arg builder.
+TABULAR_PROFILE_REPOSITORY_REGISTRY: dict[str, TabularProfileRepositoryBuilder] = {}
+
+
+def register_tabular_profile_repository(
+    backend: str,
+) -> Callable[[TabularProfileRepositoryBuilder], TabularProfileRepositoryBuilder]:
+    """Decorator registering a builder as the `ITabularProfileRepository` factory for `backend`."""
+
+    def _decorator(builder: TabularProfileRepositoryBuilder) -> TabularProfileRepositoryBuilder:
+        TABULAR_PROFILE_REPOSITORY_REGISTRY[backend] = builder
+        return builder
+
+    return _decorator
+
+
+#: Modules that self-register an `ITabularProfileRepository` builder when imported.
+_TABULAR_PROFILE_REPOSITORY_MODULES: tuple[str, ...] = (
+    "app.infrastructure.db.postgres.tabular_profile_repository",
+)
+
+
 def _ensure_registered() -> None:
     for module_name in _USER_REPOSITORY_MODULES:
         import_module(module_name)
     for module_name in _DOCUMENT_REPOSITORY_MODULES:
         import_module(module_name)
     for module_name in _CONVERSATION_REPOSITORY_MODULES:
+        import_module(module_name)
+    for module_name in _TABULAR_PROFILE_REPOSITORY_MODULES:
         import_module(module_name)
 
 
@@ -177,6 +204,24 @@ class RepositoryFactory:
             known = sorted(CONVERSATION_REPOSITORY_REGISTRY)
             raise ValueError(
                 f"No conversation repository registered for db backend {active!r}. "
+                f"Known backends: {known}"
+            ) from exc
+        return builder()
+
+    async def get_tabular_profile_repository(self) -> ITabularProfileRepository:
+        """Return an `ITabularProfileRepository` for `system_config.db.active`.
+
+        Raises:
+            ValueError: if no repository is registered for the active backend.
+        """
+        db_section = await self._config_service.get("db")
+        active = db_section.get("active", "postgres")
+        try:
+            builder = TABULAR_PROFILE_REPOSITORY_REGISTRY[active]
+        except KeyError as exc:
+            known = sorted(TABULAR_PROFILE_REPOSITORY_REGISTRY)
+            raise ValueError(
+                f"No tabular profile repository registered for db backend {active!r}. "
                 f"Known backends: {known}"
             ) from exc
         return builder()
