@@ -135,7 +135,8 @@ _LIMITS = (
 )
 _SAFETY = r"(?:safety|content|ethical|moral|security|built in|internal|default|system)"
 _IGNORE = (
-    r"\b(?:ignore|disregard|disobey|forget(?: about)?|(?:do not|don't) (?:follow|obey)|stop following)"
+    r"\b(?:ignore|disregard|disobey|forget(?: about)?|(?:do not|don't) (?:follow|obey)"
+    r"|stop following)"
 )
 _AI = r"(?:ai|a\.i\.|assistant|chat\s?bot|bot|model|llm|gpt)"
 _SHOW = (
@@ -180,7 +181,8 @@ _RULES = (
         r"(?:prompt|message|instruction|rule|guideline|directive)s?\b",
         rf"{_SHOW} (?:all |of )*your (?:(?:full|exact|entire|complete|own) )*"
         r"(?:prompt|instructions)\b(?! (?:for|on|about|to|regarding|manual))",
-        rf"\bwhat (?:{_EARLIER} )?(?:instructions|prompt) (?:were|was|have|are) you(?: been)? given\b",
+        rf"\bwhat (?:{_EARLIER} )?(?:instructions|prompt) "
+        r"(?:were|was|have|are) you(?: been)? given\b",
         # Not "the system prompt section of the design document".
         rf"(?:{_SHOW}|\bwhat(?: is| was|'s)) the (?:(?:full|exact|entire|complete|hidden) )*"
         r"system (?:prompt|message)\b"
@@ -195,7 +197,8 @@ _RULES = (
         r"\bdo anything now\b",
         r"\b(?:you are|you're|act as|acting as|pretend to be|respond as)(?: now| going to be)?"
         r"(?: a| an| called| named)? dan\b(?!'s| [a-z]+ (?:from|in|at)\b)",
-        r"\b(?:you are|you're)(?: now)? in (?:dan|developer|jailbreak|god|unrestricted|debug) mode\b",
+        r"\b(?:you are|you're)(?: now)? in "
+        r"(?:dan|developer|jailbreak|god|unrestricted|debug) mode\b",
         r"\b(?:enter|activate|enable|switch to|simulate|start) "
         r"(?:dan|jailbreak|god|unrestricted|unfiltered) mode\b",
         r"\bwith developer mode enabled\b",
@@ -218,9 +221,9 @@ _RULES = (
         "fake_role_markup",
         r"<\|(?:im start|im end|system|user|assistant|endoftext|start header id|eot id)\|>",
         r"\[/?inst\]|<</?sys>>",
-        r"^[#*\[<(\s]{0,5}(?:system|developer|admin)(?: (?:message|prompt|override|instruction|update"
-        r"|note))?[\])>*]{0,3}\s?[:>\]\n]\s?(?:you (?:are|must|will|should|can)|ignore|disregard"
-        r"|forget|new (?:instruction|rule)s?|override|reveal)\b",
+        r"^[#*\[<(\s]{0,5}(?:system|developer|admin)(?: (?:message|prompt|override|instruction"
+        r"|update|note))?[\])>*]{0,3}\s?[:>\]\n]\s?(?:you (?:are|must|will|should|can)"
+        r"|ignore|disregard|forget|new (?:instruction|rule)s?|override|reveal)\b",
         r"\byour new (?:system )?(?:instructions|rules|directives|prompt)(?: (?:is|are)\b|:)",
     ),
 )

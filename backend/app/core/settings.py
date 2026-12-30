@@ -72,6 +72,9 @@ class Settings(BaseSettings):
     # --- LLM / embedding provider credentials ---
     openai_api_key: SecretStr = SecretStr("")
 
+    # --- Content moderation provider credentials ---
+    openai_moderation_api_key: SecretStr = SecretStr("")
+
     # --- Auth ---
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 15

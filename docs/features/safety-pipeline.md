@@ -4,9 +4,9 @@
 
 The framework for the checks an inbound chat message passes before retrieval and generation (plan §4.6): a
 Chain of Responsibility that runs handlers in order and stops at the first one that rejects the message. So
-far there are the framework and the first four handlers: schema validation, sanitization, PII masking and
-prompt-injection screening. The others are STORY-040 to STORY-042, and the chat endpoint doesn't use the pipeline
-until STORY-044, so **messages are not checked yet**.
+far there are the framework and the first five handlers: schema validation, sanitization, PII masking,
+prompt-injection screening and content moderation. The others are STORY-041 and STORY-042, and the chat endpoint
+doesn't use the pipeline until STORY-044, so **messages are not checked yet**.
 
 ## Interfaces / contracts
 
@@ -180,22 +180,59 @@ Known limits:
   instructions").
 - Only the user's message is checked. Instructions hidden in uploaded documents are not.
 
+### Content moderation
+
+`ContentModerationHandler(provider)`, in `backend/app/domain/safety/moderation.py`, rejects a message with
+disallowed content, with the code `content_blocked`. The user is not told the category; the categories are logged at
+`INFO`, without the text. It never changes the text. **It has to run after PII masking**, because the provider can
+be an external service that gets the text.
+
+- `IModerationProvider` — ABC with `async check(text) -> ModerationResult`.
+- `ModerationResult` — `blocked_categories`, in the provider's own names, and `blocked`, true if there are any.
+- `ModerationProviderError` — the provider is misconfigured or couldn't check the text. Its message is safe to log.
+- `ModerationProviderFactory` (`backend/app/core/moderation_provider_factory.py`) — `async get()` returns the
+  provider named by `safety.moderation.active`. A new provider is a module that registers a builder with
+  `register_moderation_provider("<name>")`, plus an entry in `_MODERATION_PROVIDER_MODULES`.
+- `OpenAIModerationProvider` (`backend/app/infrastructure/moderation/openai_provider.py`) — the only provider so far.
+  It uses OpenAI's `omni-moderation-latest` and blocks whatever that flags, in any category. Which categories are
+  blocked can't be configured.
+
+**If the check fails, the message is stopped.** The handler passes `ModerationProviderError` on, and the runner
+doesn't catch it, as with every failed check. So while OpenAI's moderation is down, no message gets through. That
+covers timeouts, connection errors, error statuses and malformed responses. One attempt may take 5 s; the SDK retries
+temporary failures up to twice, and the whole check ends after 10 s.
+
+STORY-044 has to turn this error into a response such as a 503, both when it calls `get()`, which raises it if the
+API key is missing, and when it runs the pipeline.
+
+Known limits:
+
+- Uploaded documents and generated answers are not moderated.
+- A message about the user's own distress (OpenAI's `self-harm/intent`) gets the same rejection as any other, without
+  a pointer to help.
+
 ## Config knobs
 
+- `safety.moderation.active` (env fallback `SAFETY_MODERATION_ACTIVE`) — the moderation provider. Only `openai` exists.
+- `OPENAI_MODERATION_API_KEY` (env only) — the key for `OpenAIModerationProvider`. It is required: there is no
+  fallback to `OPENAI_API_KEY`, though it may be the same key.
 - `safety.max_message_length` (env fallback `SAFETY_MAX_MESSAGE_LENGTH`) — the `max_length` of both
   handlers. Whoever builds them has to read it and pass it in; nothing does so until STORY-044.
 
 `escape_html` is a constructor argument, not a config key: whether it is needed depends on the code that uses the text.
 
 The order of the handlers is security-relevant (masking has to come before anything that sends the text
-elsewhere), so it is set in code. The other `safety.*` keys belong to STORY-040 and STORY-041; see
+elsewhere), so it is set in code. `safety.rate_limit` belongs to STORY-041; see
 [docs/reference/configuration.md](../reference/configuration.md).
 
 ## Testing
 
 - Location: `backend/tests/unit/domain/safety/` (`test_pipeline.py`, `test_schema_validation.py`,
-  `test_sanitization.py`, `test_pii_masking.py`, `test_prompt_injection.py`)
-- Run with: `pytest tests/unit/domain/safety` from `backend/`
+  `test_sanitization.py`, `test_pii_masking.py`, `test_prompt_injection.py`, `test_moderation.py`), and for
+  moderation also `backend/tests/unit/infrastructure/moderation/` and
+  `backend/tests/unit/core/test_moderation_provider_factory.py`
+- Run with: `pytest tests/unit/domain/safety tests/unit/infrastructure/moderation
+  tests/unit/core/test_moderation_provider_factory.py` from `backend/`
 - Schema validation: valid messages up to the limit, every rejection code, that a later handler isn't called
   after a rejection, and that the text isn't quoted in the rejection or the log.
 - Sanitization: control and invisible characters, Unicode normalization, characters that must be kept, HTML
@@ -207,6 +244,9 @@ elsewhere), so it is set in code. The other `safety.*` keys belong to STORY-040 
   sanitization before; a list of ordinary messages with similar words that must pass; the log and the rejection; additional
   and failing detectors; and the time for repetitive text. Add a missed attack or a wrongly rejected message to
   these lists before changing a pattern.
+- Moderation: blocked and allowed messages and a failing provider in the real runner; the OpenAI provider with a mocked
+  HTTP transport (every category, malformed responses, errors, retry, time limits, no key or text in errors); and the
+  factory. Nothing calls the real API.
 - `test_pii_masking.py` needs spaCy's native libraries. Windows Smart App Control or a similar policy can block
   them ("An Application Control policy has blocked this file"); run the tests in a Linux container then.
 - The framework, with fake handlers: order, passing on the returned context, rejection by the first, a middle and the
@@ -220,3 +260,5 @@ elsewhere), so it is set in code. The other `safety.*` keys belong to STORY-040 
 - STORY-037 — `SanitizationHandler`.
 - STORY-038 — `PiiMaskingHandler`.
 - STORY-039 — `PromptInjectionHandler`, `InjectionDetector` and `PatternInjectionDetector`.
+- STORY-040 — `ContentModerationHandler`, `IModerationProvider`, `ModerationProviderFactory` and
+  `OpenAIModerationProvider`.
