@@ -18,6 +18,7 @@ import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, time, timedelta
+from pathlib import PurePath
 from typing import Any
 
 from langchain_core.prompts import PromptTemplate
@@ -283,7 +284,7 @@ class FilterExtractor:
     ) -> Any:
         """Return the model's answer, `None` if it isn't JSON."""
         prompt = _PROMPT.format(
-            computation=_describe(selection.aggregation),
+            computation=_describe(selection.aggregation) + _in_file(question, selection),
             columns=_format(columns),
             question=_json(question),
             feedback=feedback and f"\nYour previous answer was rejected: {feedback}\n",
@@ -316,6 +317,7 @@ def _open_words(words: Sequence[Word], selection: ColumnSelection) -> set[int]:
     for name in filter(None, names):
         for start in _find([word.stem for word in words], name):
             named.update(range(start, start + len(name)))
+    named |= _file_name_at(words, selection)
     name_stems = {stem for name in names for stem in name}
     function = None if selection.aggregation is None else selection.aggregation.function
     planned = _FUNCTION_WORDS[function] if function else frozenset()
@@ -330,6 +332,22 @@ def _open_words(words: Sequence[Word], selection: ColumnSelection) -> set[int]:
             _is_significant(word, function)
             or not (word.is_filler or word.text in ROW_WORDS or word.stem in name_stems)
         )
+    }
+
+
+def _file_name_at(words: Sequence[Word], selection: ColumnSelection) -> set[int]:
+    """Return the positions of the words naming the file, with or without its extension.
+
+    Only the whole name counts: "north" in a question about "sales_north_south.csv"
+    may well be a condition.
+    """
+    file_name = PurePath(selection.file_name or "")
+    stems = [word.stem for word in words]
+    return {
+        position
+        for name in (stems_of(file_name.name), stems_of(file_name.stem))
+        for start in _find(stems, name)
+        for position in range(start, start + len(name))
     }
 
 
@@ -566,6 +584,13 @@ def _describe(aggregation: Aggregation | None) -> str:
         return f"count the rows with a value in {column}, without removing duplicates"
     name = "sum" if aggregation.function is AggregateFunction.SUM else "average"
     return f"compute the {name} of {column}"
+
+
+def _in_file(question: str, selection: ColumnSelection) -> str:
+    """Tell the model which file is meant, if the question names it."""
+    if not _file_name_at(question_words(question), selection):
+        return ""
+    return f". The table is the file {_json(selection.file_name)}, so its name is no condition"
 
 
 def _format(columns: Sequence[TabularColumnProfile]) -> str:

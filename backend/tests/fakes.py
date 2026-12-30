@@ -8,7 +8,7 @@ import json
 import math
 import operator
 import re
-from collections.abc import AsyncGenerator, Collection, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -494,3 +494,54 @@ def parse_events(body: str) -> list[tuple[str, dict[str, Any]]]:
         assert event.startswith("event: ") and data.startswith("data: ")
         events.append((event.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
     return events
+
+
+class InMemoryRepositories:
+    """Stands in for `RepositoryFactory` where chat looks for spreadsheets."""
+
+    def __init__(self) -> None:
+        self.documents = InMemoryDocumentRepository()
+        self.profiles = InMemoryTabularProfileRepository(self.documents)
+        self.store = InMemoryTabularStore(self.documents)
+
+    async def get_document_repository(self) -> IDocumentRepository:
+        return self.documents
+
+    async def get_tabular_profile_repository(self) -> ITabularProfileRepository:
+        return self.profiles
+
+    async def get_tabular_store(self) -> ITabularStore:
+        return self.store
+
+
+class SpreadsheetChatLLM(ILLMProvider):
+    """Plays every part an LLM has in answering from spreadsheets, told apart by the prompt.
+
+    - `selection`: the reply of `ColumnChoosingLLM`, or `None` if no table fits.
+    - `conditions`: the replies of `ConditionReadingLLM`, used up one by one.
+    - `write`: turns the prompt for the final answer into its text.
+    """
+
+    def __init__(self) -> None:
+        self.selection: dict[str, Any] | None = None
+        self.conditions: list[dict[str, Any] | str | Exception] = []
+        self.write: Callable[[str], str] = lambda prompt: "The sources do not say."
+        self.answer_prompts: list[str] = []
+
+    async def generate(
+        self, prompt: str, *, temperature: float | None = None, max_tokens: int | None = None
+    ) -> LLMResponse:
+        if prompt.startswith("Choose the columns"):
+            if self.selection is None:
+                nothing = {"table": None, "columns": [], "mode": "descriptive"}
+                rest = {"aggregation": "none", "aggregation_column": None, "sure": True}
+                return LLMResponse(json.dumps({**nothing, **rest}))
+            return await ColumnChoosingLLM(self.selection).generate(prompt)
+        if prompt.startswith("Extract the conditions"):
+            if not self.conditions:
+                raise AssertionError("The conditions must not be asked for")
+            return await ConditionReadingLLM(self.conditions.pop(0)).generate(prompt)
+        if not prompt.startswith("Answer the question"):
+            return await ColumnDescribingLLM().generate(prompt)
+        self.answer_prompts.append(prompt)
+        return LLMResponse(self.write(prompt), tokens_used=77)

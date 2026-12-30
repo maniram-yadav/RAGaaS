@@ -22,6 +22,7 @@ from app.api.deps import get_auth_service, get_current_user
 from app.core.config import ConfigService, get_config_service
 from app.core.embedding_provider_factory import get_embedding_provider_factory
 from app.core.llm_provider_factory import get_llm_provider_factory
+from app.core.repository_factory import get_repository_factory
 from app.core.settings import Settings
 from app.core.vector_store_factory import get_vector_store_factory
 from app.domain.chat import Message, MessageRole
@@ -32,6 +33,7 @@ from app.main import app
 from tests.fakes import (
     FakeEmbeddingProvider,
     InMemoryConversationRepository,
+    InMemoryRepositories,
     StreamingLLM,
     parse_events,
 )
@@ -76,6 +78,7 @@ async def client(
             get_conversation_repository: lambda: repository,
             get_embedding_provider_factory: _factory(FakeEmbeddingProvider()),
             get_vector_store_factory: _factory(vector_store),
+            get_repository_factory: InMemoryRepositories,
         }
     )
     _use_llm(StreamingLLM("##Growth\n", "Revenue “grew”\u2028", "12% [1]."))

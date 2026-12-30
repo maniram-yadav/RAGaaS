@@ -24,6 +24,7 @@ from app.domain.processing.column_selection import (
     AnswerMode,
     ColumnSelection,
     ColumnSelectionStrategy,
+    document_id_of,
     group_by_table,
 )
 from app.domain.processing.errors import ColumnSelectionError
@@ -130,7 +131,7 @@ class LLMFunctionCallColumnSelector(ColumnSelectionStrategy):
             except (KeyError, TypeError, ValueError):
                 logger.warning(
                     "Document %s: unusable column selection (attempt %d of %d)",
-                    profiles[0].document_id,
+                    document_id_of(profiles),
                     attempt,
                     MAX_ATTEMPTS,
                 )

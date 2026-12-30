@@ -4,8 +4,9 @@
 
 Answers a question from the organization's documents and keeps the conversation: `POST /api/chat/message` runs
 [retrieval](retrieval.md) and the [generation chain](generation-chain.md), and stores both turns through the
-[conversation repository](conversation-repository.md). This is v1 of the chat part of plan §4.5/§7. The safety
-pipeline and intent routing (STORY-044) and tabular answers (STORY-033) are not built yet.
+[conversation repository](conversation-repository.md). This is v1 of the chat part of plan §4.5/§7. Questions
+about spreadsheets get [tabular answers](tabular-answer-modes.md#in-chat). The safety pipeline and intent routing
+(STORY-044) are not built yet.
 
 ## Interfaces / contracts
 
@@ -59,6 +60,7 @@ data: {"conversation_id": "7f0c...", "message": {"id": "...", "role": "assistant
   ends without either was cut off.
 - `delta` is the model's raw Markdown. **`done` replaces it:** its message is the stored answer, with repaired
   Markdown, checked citations and the source list. The body is that of the non-streaming `201`.
+- Answers from spreadsheets have no `delta`, because their numbers are checked first.
 - `error` has the body of the non-streaming `502`. It covers every failure after the stream started, including
   retrieval and saving the answer. If the conversation was deleted meanwhile, retrying in it gives a `404`.
 - `401`, `404`, `422` and `503` are decided before the stream starts and are ordinary JSON responses.
@@ -73,7 +75,7 @@ data: {"conversation_id": "7f0c...", "message": {"id": "...", "role": "assistant
 - **`sources`** lists every chunk the model was given. `number` is the `n` of the answer's `[n]` markers and `cited`
   says whether the answer uses it. Chunk text is not included. It is `null` for user messages.
 - **`tokens_used`** is the total the LLM provider reported for the answer, `null` if it reported none. The question's
-  embedding is not counted, nor are calls that fail.
+  embedding is not counted, nor are calls that fail or that work out which columns of a spreadsheet are meant.
 - **`latency_ms`** covers retrieval and generation, not building the providers or database writes.
 - **Errors:** `422` for a blank message and `503` if a provider has no API key; neither stores anything. `502` if
   retrieval or generation fails: the question stays stored without an answer, and the body names the
@@ -120,4 +122,5 @@ pytest tests/integration/chat -q
 ## Story references
 
 - STORY-023 — everything except streaming.
+- STORY-033 — answers from spreadsheets.
 - STORY-024A — the streaming routes, `AnswerStream`, `ChatService.stream_message`.

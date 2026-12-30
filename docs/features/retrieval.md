@@ -12,6 +12,8 @@ semantic part of plan §4.3. The [generation chain](generation-chain.md) of the
   relevant first. A new strategy is a new class implementing it.
 - `app.domain.retrieval.RetrievedChunk` — `content` and `score` (higher is more relevant), plus what is needed
   to cite the source: `chunk_id`, `document_id`, `source` and `page` (1-indexed, `None` if not paginated).
+- `app.domain.retrieval.TabularRetriever` and `TabularFirstRetriever` — answers from spreadsheets, see
+  [tabular answer modes](tabular-answer-modes.md#in-chat).
 - `app.domain.retrieval.SemanticRetriever` — embeds the query with `IEmbeddingProvider.embed_query` and
   searches with `IVectorStore.search`. Both are passed to its constructor and described in
   [embeddings and vector store](embeddings-and-vectorstore.md).
@@ -22,8 +24,8 @@ semantic part of plan §4.3. The [generation chain](generation-chain.md) of the
   caller must take that `org_id` from the authenticated user, never from the request.
 - A blank query or a `top_k` below 1 raises `ValueError` before the paid embedding request.
 - `EmbeddingProviderError` and `VectorStoreError` reach the caller unchanged. No matches is an empty list.
-- Rows of spreadsheets are only found if `filters.kind` asks for them, so chat doesn't see them, see
-  [row search](tabular-answer-modes.md#row-search).
+- Rows of spreadsheets are only found if `filters.kind` asks for them, so `SemanticRetriever` doesn't
+  return them in chat, see [row search](tabular-answer-modes.md#row-search).
 - There is no minimum score: weak matches are returned if nothing better exists.
 - The query must be embedded with the same provider and model as the stored chunks. A different model with the
   same vector length goes undetected.
@@ -58,3 +60,4 @@ pytest tests/integration/vectorstore/test_semantic_retriever.py -q
 ## Story references
 
 - STORY-020 — `IRetriever`, `RetrievedChunk`, `SemanticRetriever`.
+- STORY-033 — `TabularRetriever`, `TabularFirstRetriever`.

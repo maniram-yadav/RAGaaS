@@ -5,7 +5,7 @@
 Decides which table of a spreadsheet, and which of its columns and aggregation, answer a question. It also decides
 whether the question is analytical or descriptive. Implements the Column Selection strategy of plan §4.2 and the
 mitigation of plan §15: a deterministic match first, an LLM when that isn't confident, and a log entry for review.
-Nothing calls it yet; STORY-031 to STORY-033 will.
+[Chat](tabular-answer-modes.md#in-chat) uses it for every question of an org that has spreadsheets.
 
 ## Interfaces / contracts
 
@@ -18,12 +18,15 @@ In `app.domain.processing`:
     empty when all rows are counted.
   - `aggregation` is an `Aggregation` of the [tabular store](tabular-store.md), or `None`.
   - `mode` is `AnswerMode.ANALYTICAL` or `AnswerMode.DESCRIPTIVE`.
+  - `file_name` is set by `TabularRetriever`, so that a file named in the question isn't taken for a condition.
+- The columns passed in may be from several documents if their table names are unique. `TabularRetriever` names them
+  `<file>` or `<file>: <sheet>`.
 - `load_column_profiles(document, repository)` — the columns to pass to `select`. A `ready` spreadsheet may have no
   [profiles](tabular-column-profiling.md); its columns then come from `Document.schema_json`, with a blank description.
 - `EmbeddingMatchColumnSelector(embedding_provider)`, `FallbackColumnSelector(strategies)`, `MIN_CONFIDENCE`.
 
 `LLMFunctionCallColumnSelector(llm_provider)` must be imported from `app.domain.processing.llm_column_selector`, because
-re-exporting it would be an import cycle. The intended chain is:
+re-exporting it would be an import cycle. Chat uses this chain:
 
 ```python
 FallbackColumnSelector(
@@ -66,7 +69,7 @@ isn't understood may be a condition ("in March"), and ignoring it would give a w
 - If no strategy is confident, the last one that answered decides. **The pick is still returned**, so callers must
   compare its `confidence` with `MIN_CONFIDENCE`.
 - Whenever the first strategy isn't confident, one warning `Low-confidence column selection: {json}` is logged, also if
-  the LLM then was. It has the document id, the question, each strategy's pick or error, the final pick, and the
+  the LLM then was. It has the document id (`null` if there are several and none was picked), the question, each strategy's pick or error, the final pick, and the
   available columns (at most 100) without sample values.
 - **The log contains the user's question**, which may include personal data.
 
@@ -99,3 +102,4 @@ how well a real model chooses.
 ## Story references
 
 - STORY-030 — the strategies, the fallback chain and the review log.
+- STORY-033 — columns of several documents, `file_name`, and the use in chat.

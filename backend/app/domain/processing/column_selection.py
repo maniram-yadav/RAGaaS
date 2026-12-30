@@ -58,6 +58,9 @@ class ColumnSelection:
     mode: AnswerMode
     aggregation: Aggregation | None
     confidence: float
+    #: The file the table is in, if the columns of several files were compared.
+    #: Its name in a question then isn't taken for a condition.
+    file_name: str | None = None
 
     def __post_init__(self) -> None:
         if not 0 <= self.confidence <= 1:
@@ -86,7 +89,8 @@ class ColumnSelectionStrategy(ABC):
 
         Args:
             question: The user's question.
-            profiles: All columns of one document, see `load_column_profiles`.
+            profiles: All columns to choose from, see `load_column_profiles`. If
+                they are from several documents, their table names must be unique.
 
         Raises:
             ColumnSelectionError: if the strategy can't give an answer.
@@ -171,6 +175,18 @@ async def load_column_profiles(
     ]
 
 
+def document_id_of(
+    profiles: Sequence[TabularColumnProfile], chosen: ColumnSelection | None = None
+) -> str | None:
+    """Return the document `chosen` is from, for a log. `None` if there are several."""
+    ids = {
+        str(profile.document_id)
+        for profile in profiles
+        if chosen is None or profile.table_name == chosen.table_name
+    }
+    return ids.pop() if len(ids) == 1 else None
+
+
 def group_by_table(
     profiles: Sequence[TabularColumnProfile],
 ) -> dict[str | None, list[TabularColumnProfile]]:
@@ -189,7 +205,7 @@ def _log_for_review(
     confident: bool,
 ) -> None:
     details = {
-        "document_id": str(profiles[0].document_id),
+        "document_id": document_id_of(profiles, chosen),
         "question": question[:_MAX_LOGGED_TEXT],
         "attempts": attempts,
         "chosen": _loggable(chosen),

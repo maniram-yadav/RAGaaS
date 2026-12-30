@@ -1,9 +1,16 @@
 """Processing domain: chunkers, embedders, column profiler."""
 
-from app.domain.processing.chunking import ChunkingConfig, ChunkingSettings, DocumentChunk
+from app.domain.processing.chunking import (
+    ChunkingConfig,
+    ChunkingSettings,
+    ChunkKind,
+    DocumentChunk,
+    TableRowRef,
+)
 from app.domain.processing.column_profile import ITabularProfileRepository, TabularColumnProfile
 from app.domain.processing.column_selection import (
     MIN_CONFIDENCE,
+    AnswerMode,
     ColumnSelection,
     ColumnSelectionStrategy,
     FallbackColumnSelector,
@@ -16,10 +23,18 @@ from app.domain.processing.errors import (
     EmbeddingProviderError,
     InvalidChunkingConfigError,
     InvalidColumnDescriptionsError,
+    TabularAnswerError,
     VectorDimensionMismatchError,
     VectorStoreError,
 )
 from app.domain.processing.pipeline import BaseProcessingPipeline
+from app.domain.processing.row_index import RowIndexer
+from app.domain.processing.row_search import SerializedRowRetriever
+from app.domain.processing.tabular_answer import (
+    TabularAnswer,
+    TabularAnswerer,
+    UnresolvedPart,
+)
 from app.domain.processing.tabular_pipeline import TabularProcessingPipeline
 from app.domain.processing.tabular_store import (
     AggregateFunction,
@@ -38,6 +53,7 @@ __all__ = [
     "AnswerMode",
     "BaseProcessingPipeline",
     "ChunkFilter",
+    "ChunkKind",
     "ChunkingConfig",
     "ChunkingSettings",
     "ColumnSelection",
@@ -55,10 +71,17 @@ __all__ = [
     "InvalidChunkingConfigError",
     "InvalidColumnDescriptionsError",
     "RowFilter",
+    "RowIndexer",
     "ScoredChunk",
+    "SerializedRowRetriever",
+    "TableRowRef",
+    "TabularAnswer",
+    "TabularAnswerError",
+    "TabularAnswerer",
     "TabularColumnProfile",
     "TabularProcessingPipeline",
     "TextProcessingPipeline",
+    "UnresolvedPart",
     "Vector",
     "VectorDimensionMismatchError",
     "VectorStoreError",

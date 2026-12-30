@@ -21,13 +21,14 @@ from app.api.deps import get_current_user
 from app.core.config import ConfigService, get_config_service
 from app.core.embedding_provider_factory import get_embedding_provider_factory
 from app.core.llm_provider_factory import get_llm_provider_factory
+from app.core.repository_factory import get_repository_factory
 from app.core.settings import Settings
 from app.core.vector_store_factory import get_vector_store_factory
 from app.domain.generation import ILLMProvider, LLMProviderError, LLMResponse
 from app.domain.processing import ChunkFilter, DocumentChunk, IVectorStore, ScoredChunk
 from app.domain.users.entities import User
 from app.main import app
-from tests.fakes import FakeEmbeddingProvider, InMemoryConversationRepository
+from tests.fakes import FakeEmbeddingProvider, InMemoryConversationRepository, InMemoryRepositories
 
 CHUNK = DocumentChunk(uuid4(), "org-1", 0, "Revenue grew 12%.", "report.pdf", page=3)
 
@@ -73,6 +74,7 @@ async def client(
             get_conversation_repository: lambda: repository,
             get_embedding_provider_factory: _factory(FakeEmbeddingProvider()),
             get_vector_store_factory: _factory(vector_store),
+            get_repository_factory: InMemoryRepositories,
             get_llm_provider_factory: _factory(llm),
         }
     )

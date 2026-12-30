@@ -3,7 +3,8 @@
 Thin adapters over `ChatService`/`ConversationService`; the interfaces those
 need are resolved here through their factories. Messages go straight to
 retrieval and generation: there is no safety pipeline or intent routing yet
-(STORY-044).
+(STORY-044). Until then, every question is first compared with the columns of
+the org's spreadsheets (STORY-033).
 """
 
 from __future__ import annotations
@@ -41,8 +42,17 @@ from app.domain.chat import (
     Message,
 )
 from app.domain.generation import GenerationChainBuilder, LLMProviderError
-from app.domain.processing import EmbeddingProviderError
-from app.domain.retrieval import SemanticRetriever
+from app.domain.processing import (
+    AnswerMode,
+    EmbeddingMatchColumnSelector,
+    EmbeddingProviderError,
+    FallbackColumnSelector,
+    SerializedRowRetriever,
+)
+from app.domain.processing.filter_extraction import FilterExtractor
+from app.domain.processing.llm_column_selector import LLMFunctionCallColumnSelector
+from app.domain.processing.row_lookup import RowLookupAnswerer
+from app.domain.retrieval import SemanticRetriever, TabularFirstRetriever, TabularRetriever
 from app.domain.users.entities import User
 
 logger = logging.getLogger(__name__)
@@ -156,6 +166,7 @@ async def get_generation_chain_builder(
     embedding_provider_factory: EmbeddingProviderFactory = Depends(get_embedding_provider_factory),
     vector_store_factory: VectorStoreFactory = Depends(get_vector_store_factory),
     llm_provider_factory: LLMProviderFactory = Depends(get_llm_provider_factory),
+    repository_factory: RepositoryFactory = Depends(get_repository_factory),
 ) -> GenerationChainBuilder:
     """Set up the chain with the active providers.
 
@@ -164,15 +175,32 @@ async def get_generation_chain_builder(
             happens before anything of the request is stored.
     """
     try:
-        retriever = SemanticRetriever(
-            await embedding_provider_factory.get(), await vector_store_factory.get()
-        )
+        embedding_provider = await embedding_provider_factory.get()
+        vector_store = await vector_store_factory.get()
         llm_provider = await llm_provider_factory.get()
     except (EmbeddingProviderError, LLMProviderError) as exc:
         logger.error("Chat is not configured: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Chat is not available"
         ) from exc
+    tabular_store = await repository_factory.get_tabular_store()
+    tabular = TabularRetriever(
+        await repository_factory.get_document_repository(),
+        await repository_factory.get_tabular_profile_repository(),
+        FallbackColumnSelector(
+            [
+                EmbeddingMatchColumnSelector(embedding_provider),
+                LLMFunctionCallColumnSelector(llm_provider),
+            ]
+        ),
+        {
+            AnswerMode.ANALYTICAL: RowLookupAnswerer(tabular_store, FilterExtractor(llm_provider)),
+            AnswerMode.DESCRIPTIVE: SerializedRowRetriever(
+                tabular_store, embedding_provider, vector_store
+            ),
+        },
+    )
+    retriever = TabularFirstRetriever(tabular, SemanticRetriever(embedding_provider, vector_store))
     return GenerationChainBuilder(retriever, llm_provider).with_citations()
 
 

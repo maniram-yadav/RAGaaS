@@ -67,8 +67,8 @@ described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
 - Until the worker notices, usually moments later, a deleted document's chunks can briefly be searchable. They stay
   until the [cleanup](document-upload.md#cleaning-up-vectors-of-deleted-documents) is run if the worker process dies
   in that moment, if the database can't be read then, or if both the vector store and the broker are down.
-- **A `ready` spreadsheet can't answer questions in chat yet.** Its schema and rows are stored and its rows are indexed
-  soon after, but chat only uses them from STORY-033 on. Spreadsheets uploaded before STORY-026 are `failed` and must be uploaded again. Those
+- **A `ready` spreadsheet can answer questions about its values in [chat](tabular-answer-modes.md#in-chat).** Its rows are
+  searchable by meaning soon after. Spreadsheets uploaded before STORY-026 are `failed` and must be uploaded again. Those
   processed before STORY-029 are `ready` without rows until `process_document` is queued for them again.
 - A document with no extractable text (e.g. a scanned PDF) becomes `ready` with zero chunks and a
   worker warning.

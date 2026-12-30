@@ -11,7 +11,9 @@ two answer modes of plan §4.2:
 - **[Row search](#row-search)** for descriptive questions ("which rows mention late delivery?"): find the rows closest in
   meaning, using embeddings.
 
-Nothing calls the answerers yet; STORY-033 will. Rows are already indexed for the search after every upload.
+[In chat](#in-chat), `TabularRetriever` picks the spreadsheet and the mode, and the
+[generation chain](generation-chain.md#answers-from-spreadsheets) shows the result as a Markdown table with a short
+narrative (plan §4.3/§4.4).
 
 ## Interfaces / contracts
 
@@ -41,6 +43,39 @@ from app.domain.processing.row_lookup import RowLookupAnswerer
 
 RowLookupAnswerer(store, FilterExtractor(llm))
 ```
+
+- `app.domain.retrieval.TabularRetriever(document_repository, profile_repository, selector, answerers)` — an
+  [`IRetriever`](retrieval.md); `answerers` maps each `AnswerMode` to a `TabularAnswerer`.
+- `app.domain.retrieval.TableResult` — the `RetrievedChunk` it returns, with the `TabularAnswer` as `answer`.
+- `app.domain.retrieval.TabularFirstRetriever(tabular, passages)` — spreadsheets first, other documents otherwise.
+
+## In chat
+
+1. Every question is compared with the columns of all `ready` spreadsheets of the org at once, by one
+   [column selection](tabular-column-selection.md). An org without spreadsheets only pays for one database query.
+2. If a table is chosen with at least `MIN_CONFIDENCE`, the answerer for its mode is asked. **Its result is then the only
+   source**; text documents aren't searched.
+3. Otherwise text documents are searched as before. If a spreadsheet may have been meant, but the pick was uncertain or the
+   question unsupported, the answer also says so and why. With no text documents, that is the whole answer, and the LLM
+   isn't asked for one.
+
+- **Naming the file** ("in sales_2024") picks its table, and the whole name isn't taken for a condition. Tables that fit
+  equally well make the pick uncertain. So does the same file uploaded twice: delete one of them.
+- `retrieve` returns at most one `TableResult`. It returns nothing for `ChunkFilter.kind` `TEXT`, the default, because
+  tables aren't passages; `doc_id`, `source` and `table_name` limit which tables are considered.
+- `chunk_id` identifies the table. Nothing is stored under it.
+- **Failures:** an embedding or vector store outage reaches the caller. If the LLM can't read the conditions, the result is
+  unresolved with "Please try again", since `IRetriever` has no error for that. If the selection itself fails, only text
+  documents are used and a warning is logged.
+
+### Limits of chat
+
+- **A question may need up to five LLM calls:** selection and conditions, each asked at most twice, and the narrative. Even
+  questions about text documents cost a selection call if the org has spreadsheets, until STORY-043 routes
+  by intent. `tokens_used` only counts the last call.
+- If the selection wrongly picks a table with confidence, text documents that know the answer aren't consulted.
+- All columns of all spreadsheets go into one prompt. If that exceeds the model's limit, only the deterministic match is
+  left.
 
 ## Row lookup
 
@@ -125,8 +160,8 @@ alternatives, and times relative to today.
 - Conditions are not applied: "late deliveries in March" also returns other months. `filters` is always empty.
 - It can't find *all* matching rows, only the closest ones. In large tables Qdrant's search is approximate too: with
   10,000 random vectors it returned about 95% of the true closest 20.
-- **Chat doesn't find rows yet.** `SemanticRetriever` leaves them out on purpose: many similar rows would crowd out other
-  documents, and a few of them would give wrong totals that look right. STORY-033 connects them to chat.
+- `SemanticRetriever` leaves rows out on purpose: many similar rows would crowd out other documents, and a few of them would
+  give wrong totals that look right. Chat only finds them through `TabularRetriever`.
 - All cells of indexed tables are sent to the embedding provider unmasked.
 
 ## Config knobs
@@ -151,6 +186,12 @@ From `backend/`:
 - `pytest tests/integration/documents/test_upload_processing.py -q` (needs Docker) — upload through a real worker to
   rows found by meaning, and isolation between orgs.
 
+- `pytest tests/unit/domain/retrieval/test_tabular_retriever.py -q` — choice of mode, several files, filters, low
+  confidence, failures, file names in questions, and the fallback to text documents.
+- `pytest tests/integration/chat/test_spreadsheet_chat.py -q` (needs Docker) — upload a CSV, ask, and get the complete
+  Markdown answer, for both modes; also made-up numbers, unsupported questions, streaming, and other orgs. The bodies of
+  the background tasks are awaited directly instead of going through Celery.
+
 The LLM is scripted and embeddings are fakes that compare words. The tests prove how their results are checked and used,
 not how well a real model reads a question or recognizes similar meaning.
 
@@ -158,3 +199,4 @@ not how well a real model reads a question or recognizes similar meaning.
 
 - STORY-031 — `TabularAnswerer`, `RowLookupAnswerer`, `FilterExtractor`.
 - STORY-032 — `SerializedRowRetriever`, `RowIndexer`, `TabularAnswer.scores`.
+- STORY-033 — `TabularRetriever`, `TableResult`, `TabularFirstRetriever`, and their use in chat.

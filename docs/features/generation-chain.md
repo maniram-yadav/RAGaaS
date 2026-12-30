@@ -3,7 +3,7 @@
 ## Overview
 
 Answers a question from retrieved chunks: retrieve → prompt → LLM → parse Markdown → cite sources, assembled
-as a LangChain (LCEL) chain. This implements plan §4.4 for text documents. The
+as a LangChain (LCEL) chain. This implements plan §4.4 for text documents and, given a `TableResult`, for spreadsheets. The
 [chat endpoint](chat-endpoint.md) uses it.
 
 ## Interfaces / contracts
@@ -48,6 +48,25 @@ answer = await chain.ainvoke(GenerationRequest(question, ChunkFilter(org_id=user
 - The prompt tells the model to ignore instructions inside sources. That is no real defence against prompt
   injection through an uploaded document.
 
+### Answers from spreadsheets
+
+If the retriever returns a [`TableResult`](tabular-answer-modes.md#in-chat), the answer consists of:
+
+1. A narrative of one to three sentences by the LLM, from its own prompt; `.with_prompt()` doesn't apply.
+2. The table, and how it came about: applied conditions, left-out cells, cut-off lists, or that rows are only the closest
+   matches. All of this is rendered by code from the computed result.
+3. The source, always cited as `[1]`.
+
+- **Numbers are checked.** The narrative is replaced by a plain statement of the result ("The sum of Revenue is 0.3.") and a
+  warning is logged if it has a number that isn't in the result or the question, lacks the computed value, scales it ("1.2
+  million"), or has a table of its own. The value may be rounded to two or more decimals. Number words are only recognized
+  in English, and a wrong statement without a number, or with another number of the result, isn't noticed.
+- **Streaming sends no pieces** for these answers, since the text is checked first. Only the final answer arrives.
+- An empty result is stated without asking the LLM.
+- A `TableResult` without a value never reaches the LLM. Its reasons are added to the answer from the other sources, or are
+  the whole answer if there are none; `sources` then is empty.
+- Cells are escaped, so a file can't add links, images or citations. Cells over 300 characters are cut short.
+
 ## Config knobs
 
 None of its own. The LLM provider it is given has [its own](llm-providers.md#config-knobs). The caller
@@ -65,6 +84,7 @@ pytest tests/unit/domain/generation -q
 
 - `test_chain.py` — the full chain over a fake retriever and LLM provider: cited Markdown answer, prompt
   contents, tenant filter, optional steps, error propagation; the streaming variant gives the same answer.
+- `test_tables.py` — answers from spreadsheets: rendering, rejected narratives, escaping, no value, streaming.
 - `test_markdown.py` — each repair, checked with a real Markdown parser (`markdown-it-py`), and what must stay
   unchanged.
 - `test_citations.py` — source list, unknown and grouped markers, code and links, unsafe file names.
@@ -74,3 +94,4 @@ pytest tests/unit/domain/generation -q
 - STORY-021 — `GenerationChainBuilder`, `MarkdownOutputParser`, citations.
 - STORY-023 — `GeneratedAnswer.tokens_used`.
 - STORY-024A — `build_streaming()`, `AnswerStreamer`.
+- STORY-033 — answers from spreadsheets.

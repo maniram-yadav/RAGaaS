@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -366,6 +367,17 @@ async def test_a_low_confidence_pick_is_logged_for_review(
     assert [c["column"] for c in log["columns"]] == ["Region", "Revenue", "Cost"]
     assert "North" not in caplog.text  # cells stay out of the log
     assert "\n" not in caplog.records[-1].getMessage()
+
+
+async def test_the_log_names_the_document_of_the_pick_among_several(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """STORY-033 compares the columns of all files of an org at once."""
+    other = [replace(p, document_id=uuid4(), table_name="other") for p in SALES]
+    for pick in (_selection(0.2), None):
+        await FallbackColumnSelector([_strategy(pick)]).select("q", [*other, *SALES])
+
+    assert [log["document_id"] for log in _review_logs(caplog)] == [str(DOCUMENT_ID), None]
 
 
 async def test_a_pick_corrected_by_the_fallback_is_logged_too(

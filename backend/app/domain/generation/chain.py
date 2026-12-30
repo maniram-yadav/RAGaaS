@@ -14,9 +14,10 @@ from langchain_core.runnables import Runnable, RunnableLambda, RunnablePassthrou
 from app.domain.generation.citations import Citation, cite_sources
 from app.domain.generation.llm import ILLMProvider, LLMResponse
 from app.domain.generation.markdown import MarkdownOutputParser
-from app.domain.generation.prompts import ANSWER_PROMPT, format_context
+from app.domain.generation.prompts import ANSWER_PROMPT, TABLE_PROMPT, format_context
+from app.domain.generation.tables import needs_narrative, render_results, render_unanswered
 from app.domain.processing import ChunkFilter
-from app.domain.retrieval import IRetriever, RetrievedChunk
+from app.domain.retrieval import IRetriever, RetrievedChunk, TableResult
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,7 +37,7 @@ class GenerationRequest:
 class GeneratedAnswer:
     """A Markdown answer and where it came from.
 
-    `sources` are all chunks the model was given. `citations` are those the
+    `sources` are all chunks the answer may be based on. `citations` are those the
     answer refers to; empty if it cites none or the chain has no citation step.
     `tokens_used` is what the LLM call reported, see `LLMResponse`.
     """
@@ -51,8 +52,17 @@ class GeneratedAnswer:
 AnswerStreamer = Callable[[GenerationRequest], AsyncGenerator[str | GeneratedAnswer, None]]
 
 
+#: Stands in for the model's response where there is nothing to ask it.
+_NO_RESPONSE = LLMResponse("")
+
+
 class GenerationChainBuilder:
     """Builds the chain: retrieve → prompt → LLM → parse Markdown → cite sources.
+
+    If the retriever returns a `TableResult`, the answer is made from it alone. Its
+    table is rendered without the LLM, which only writes the sentences above it. A
+    `TableResult` without a value never reaches the LLM: the reason is added to the
+    answer, or is the answer if there are no other sources.
 
     The LLM provider is passed in, resolved by the caller through
     `LLMProviderFactory`.
@@ -66,6 +76,8 @@ class GenerationChainBuilder:
 
     def with_prompt(self, prompt: PromptTemplate) -> GenerationChainBuilder:
         """Use `prompt`, which must take exactly `context` and `question`.
+
+        It doesn't apply to answers from spreadsheets, which have a prompt of their own.
 
         Raises:
             ValueError: if it takes other variables.
@@ -90,23 +102,22 @@ class GenerationChainBuilder:
         """
         llm_provider = self._llm_provider
 
-        async def generate(prompt: PromptValue) -> LLMResponse:
-            return await llm_provider.generate(prompt.to_string())
+        async def generate(state: dict[str, Any]) -> LLMResponse:
+            if not _needs_llm(state):
+                return _NO_RESPONSE
+            return await llm_provider.generate(_prompt_value(state).to_string())
 
         # Annotated because mypy can't infer an async function's types here.
-        generation: Runnable[PromptValue, LLMResponse] = RunnableLambda(generate)
-        return (
-            self._prepare()
-            | RunnablePassthrough.assign(response=RunnableLambda(_prompt_value) | generation)
-            | self._finish()
-        )
+        generation: Runnable[dict[str, Any], LLMResponse] = RunnableLambda(generate)
+        return self._prepare() | RunnablePassthrough.assign(response=generation) | self._finish()
 
     def build_streaming(self) -> AnswerStreamer:
         """Return the streaming variant of the chain, with the same steps and errors.
 
         The pieces it yields are the model's text as is. Parsing and citing need
-        the whole text, so only the final `GeneratedAnswer` is validated.
-        Closing the generator stops the LLM call.
+        the whole text, so only the final `GeneratedAnswer` is validated. An answer
+        from a spreadsheet has no pieces: its text is checked against the computed
+        numbers first. Closing the generator stops the LLM call.
         """
         llm_provider = self._llm_provider
         prepare, finish = self._prepare(), self._finish()
@@ -115,34 +126,47 @@ class GenerationChainBuilder:
             request: GenerationRequest,
         ) -> AsyncGenerator[str | GeneratedAnswer, None]:
             state = await prepare.ainvoke(request)
+            if not _needs_llm(state):
+                yield await finish.ainvoke({**state, "response": _NO_RESPONSE})
+                return
             async with aclosing(llm_provider.stream(_prompt_value(state).to_string())) as pieces:
                 async for piece in pieces:
                     if isinstance(piece, LLMResponse):
                         yield await finish.ainvoke({**state, "response": piece})
-                    else:
+                    elif not state["is_tabular"]:
                         yield piece
 
         return stream
 
     def _prepare(self) -> Runnable[GenerationRequest, dict[str, Any]]:
         """The steps before the LLM call: retrieve → prompt."""
-        retriever = self._retriever
+        retriever, text_prompt = self._retriever, self._prompt
 
         async def retrieve(request: GenerationRequest) -> dict[str, Any]:
             sources = await retriever.retrieve(request.question, request.top_k, request.filters)
-            return {"question": request.question, "sources": tuple(sources)}
+            tables = [source for source in sources if isinstance(source, TableResult)]
+            answered = tuple(table for table in tables if table.answer.is_answered)
+            passages = tuple(s for s in sources if not isinstance(s, TableResult))
+            return {
+                "question": request.question,
+                "sources": answered or passages,
+                "is_tabular": bool(answered),
+                "unanswered": tuple(t for t in tables if not t.answer.is_answered),
+            }
+
+        def to_prompt(state: dict[str, Any]) -> PromptValue:
+            template = TABLE_PROMPT if state["is_tabular"] else text_prompt
+            return template.invoke(_prompt_variables(state))
 
         # Annotated for the same reason as in `build`.
         retrieval: Runnable[GenerationRequest, dict[str, Any]] = RunnableLambda(retrieve)
-        return retrieval | RunnablePassthrough.assign(
-            prompt=RunnableLambda(_prompt_variables) | self._prompt
-        )
+        return retrieval | RunnablePassthrough.assign(prompt=RunnableLambda(to_prompt))
 
     def _finish(self) -> Runnable[dict[str, Any], GeneratedAnswer]:
         """The steps after the LLM call: parse Markdown → cite sources."""
-        return RunnablePassthrough.assign(
-            markdown=RunnableLambda(_response_text) | MarkdownOutputParser()
-        ) | RunnableLambda(_cited_answer if self._cite_sources else _plain_answer)
+        return RunnablePassthrough.assign(markdown=RunnableLambda(_markdown)) | RunnableLambda(
+            _cited_answer if self._cite_sources else _plain_answer
+        )
 
 
 def _prompt_value(state: dict[str, Any]) -> PromptValue:
@@ -154,9 +178,23 @@ def _prompt_variables(state: dict[str, Any]) -> dict[str, str]:
     return {"question": state["question"], "context": format_context(state["sources"])}
 
 
-def _response_text(state: dict[str, Any]) -> str:
-    response: LLMResponse = state["response"]
-    return response.text
+def _needs_llm(state: dict[str, Any]) -> bool:
+    if state["is_tabular"]:
+        return any(map(needs_narrative, state["sources"]))
+    # Without any source the model is told so, and says it in the user's language.
+    return bool(state["sources"]) or not state["unanswered"]
+
+
+def _markdown(state: dict[str, Any]) -> str:
+    text = state["response"].text
+    blocks = []
+    if state["is_tabular"]:
+        blocks.append(render_results(text, state["question"], state["sources"]))
+    elif _needs_llm(state):
+        blocks.append(MarkdownOutputParser().invoke(text))
+    if state["unanswered"]:
+        blocks.append(render_unanswered(state["unanswered"]))
+    return "\n\n".join(blocks)
 
 
 def _plain_answer(state: dict[str, Any]) -> GeneratedAnswer:
@@ -166,5 +204,7 @@ def _plain_answer(state: dict[str, Any]) -> GeneratedAnswer:
 
 
 def _cited_answer(state: dict[str, Any]) -> GeneratedAnswer:
+    if not state["sources"] and state["unanswered"]:
+        return _plain_answer(state)
     markdown, citations = cite_sources(state["markdown"], state["sources"])
     return GeneratedAnswer(markdown, state["sources"], citations, state["response"].tokens_used)

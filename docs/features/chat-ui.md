@@ -32,7 +32,7 @@ arrive as Markdown with its sources. Implements the chat part of plan §9 in `fr
 - **Conversations are not listed or reopened.** Reloading starts a new one; the earlier ones stay stored.
 - **Uploads** are sent one at a time. After 100% the server still has to store the file.
 - **Status:** the list is polled while a document is being processed, after 2 s at first and at most every 10 s.
-- **`.xlsx` and `.csv`** become ready, but answers can't use them until STORY-033: only their schema is stored so far.
+- **`.xlsx` and `.csv`** become ready, and questions about them are answered with a [table](tabular-answer-modes.md#in-chat).
 - **Failure reasons:** the API does not return `error_reason`, so the page cannot say why a document failed.
 
 ## Config knobs
