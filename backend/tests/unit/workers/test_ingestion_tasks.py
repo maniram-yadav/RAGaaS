@@ -90,6 +90,13 @@ def queued_profilings(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return delay
 
 
+@pytest.fixture
+def queued_indexings(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    delay = MagicMock()
+    monkeypatch.setattr(ingestion_tasks.index_table_rows, "delay", delay)
+    return delay
+
+
 @pytest.fixture(autouse=True)
 def _wiring(
     monkeypatch: pytest.MonkeyPatch,
@@ -100,6 +107,7 @@ def _wiring(
     vector_store: InMemoryVectorStore,
     dead_letters: MagicMock,
     queued_profilings: MagicMock,
+    queued_indexings: MagicMock,
 ) -> None:
     _use_config(monkeypatch, None)
     monkeypatch.setattr(
@@ -169,6 +177,7 @@ def test_document_goes_from_uploaded_through_processing_to_ready(
     storage: AsyncMock,
     vector_store: InMemoryVectorStore,
     queued_profilings: MagicMock,
+    queued_indexings: MagicMock,
     filename: str,
 ) -> None:
     storage.read.return_value = (FIXTURES_DIR / filename).read_bytes()
@@ -179,6 +188,7 @@ def test_document_goes_from_uploaded_through_processing_to_ready(
     assert repository.status_history[document.id] == [UPLOADED, PROCESSING, READY]
     assert vector_store.chunks_of(document.id)
     queued_profilings.assert_not_called()
+    queued_indexings.assert_not_called()
 
 
 @pytest.mark.parametrize("filename", ["sample.csv", "sample.xlsx"])
@@ -188,6 +198,7 @@ def test_a_spreadsheet_becomes_ready_with_its_schema_and_no_vectors(
     storage: AsyncMock,
     vector_store: InMemoryVectorStore,
     queued_profilings: MagicMock,
+    queued_indexings: MagicMock,
     filename: str,
 ) -> None:
     # Extracting a schema must not need a configured embedding provider.
@@ -210,6 +221,7 @@ def test_a_spreadsheet_becomes_ready_with_its_schema_and_no_vectors(
     assert _reload(repository, document).schema_json == loaded.schema
     assert vector_store.stored == {}
     queued_profilings.assert_called_once_with(str(document.id))
+    queued_indexings.assert_called_once_with(str(document.id), "org-1")
 
 
 def test_a_spreadsheet_is_not_ready_until_its_profiling_is_queued(
@@ -511,3 +523,97 @@ async def test_pipeline_uses_the_configured_chunking(
 
     config = pipeline._chunking.for_file_type(".pdf")  # noqa: SLF001
     assert (config.chunk_size, config.chunk_overlap) == expected
+
+
+def _process_csv(repository: InMemoryDocumentRepository, storage: AsyncMock) -> Document:
+    storage.read.return_value = b"id,note\n1,arrived late\n2,fine\n"
+    document = _create(repository, "a.csv")
+    _run(document)
+    return document
+
+
+def _index(document: Document) -> Any:
+    return ingestion_tasks.index_table_rows.apply(args=[str(document.id), document.org_id])
+
+
+def test_indexing_stores_a_vector_per_row_and_leaves_the_status_alone(
+    repository: InMemoryDocumentRepository, storage: AsyncMock, vector_store: InMemoryVectorStore
+) -> None:
+    document = _process_csv(repository, storage)
+    history = list(repository.status_history[document.id])
+
+    for _ in range(2):  # a redelivered task changes nothing
+        assert _index(document).successful()
+
+    assert [chunk.content for chunk in vector_store.chunks_of(document.id)] == [
+        "Table: a.csv\nid: 1\nnote: arrived late",
+        "Table: a.csv\nid: 2\nnote: fine",
+    ]
+    assert repository.status_history[document.id] == history
+
+
+def test_an_indexing_failure_is_retried_then_dead_lettered_and_the_document_stays_ready(
+    repository: InMemoryDocumentRepository,
+    storage: AsyncMock,
+    embedding_provider: AsyncMock,
+    dead_letters: MagicMock,
+) -> None:
+    document = _process_csv(repository, storage)
+    embedding_provider.embed_documents.side_effect = EmbeddingProviderError("status=429")
+
+    _index(document)
+
+    attempts = 1 + RETRY_KWARGS["max_retries"]
+    assert embedding_provider.embed_documents.await_count == attempts
+    dead_letters.assert_called()
+    assert _reload(repository, document).status is READY
+
+
+@pytest.mark.parametrize("fails_halfway", [False, True])
+def test_a_spreadsheet_deleted_while_being_indexed_keeps_no_vectors(
+    monkeypatch: pytest.MonkeyPatch,
+    repository: InMemoryDocumentRepository,
+    storage: AsyncMock,
+    vector_store: InMemoryVectorStore,
+    dead_letters: MagicMock,
+    fails_halfway: bool,
+) -> None:
+    document = _process_csv(repository, storage)
+    upsert = vector_store.upsert
+    upserts = 0
+
+    async def _upsert(chunks: list[DocumentChunk], vectors: list[Vector]) -> None:
+        nonlocal upserts
+        upserts += 1
+        # The very last write, after which only the task itself can notice.
+        if chunks[-1].index == 0:
+            await repository.update_status(document.id, DocumentStatus.DELETING)
+        await upsert(chunks, vectors)
+        if fails_halfway and chunks[-1].index == 0:
+            raise VectorStoreError("status=503")
+
+    monkeypatch.setattr(vector_store, "upsert", _upsert)
+
+    assert _index(document).successful()
+
+    assert upserts == 2
+    assert vector_store.stored == {}
+    dead_letters.assert_not_called()
+
+
+def test_indexing_a_deleted_spreadsheet_removes_what_an_interrupted_run_left(
+    repository: InMemoryDocumentRepository,
+    storage: AsyncMock,
+    embedding_provider: AsyncMock,
+    vector_store: InMemoryVectorStore,
+) -> None:
+    document = _process_csv(repository, storage)
+    _index(document)
+    assert vector_store.chunks_of(document.id)
+    asyncio.run(repository.delete(document.id))
+    embedding_provider.reset_mock()
+
+    assert _index(document).successful()
+
+    assert vector_store.stored == {}
+    embedding_provider.embed_documents.assert_not_awaited()

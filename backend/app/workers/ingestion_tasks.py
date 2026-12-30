@@ -9,6 +9,11 @@ marks it `deleting` before removing its vectors, so vectors stored before the
 mark are removed there, and vectors stored after it are removed here: every run
 checks the document again after its last write.
 
+`index_table_rows` makes a spreadsheet's rows searchable by meaning once
+`process_document` has stored them. Like column profiling it doesn't touch the
+status: a spreadsheet whose rows could not be indexed is still `ready`, and its
+values can still be looked up.
+
 This module is the worker's composition root: it resolves the interfaces the
 pipeline needs through their factories, and never names a concrete backend.
 """
@@ -34,6 +39,7 @@ from app.domain.processing import (
     ChunkingSettings,
     EmbeddingProviderError,
     InvalidChunkingConfigError,
+    RowIndexer,
     TabularProcessingPipeline,
     TextProcessingPipeline,
     VectorDimensionMismatchError,
@@ -68,8 +74,9 @@ async def _build_pipeline() -> TextProcessingPipeline:
     )
 
 
-async def _queue_profiling(document: Document) -> None:
+async def _queue_tabular_follow_ups(document: Document) -> None:
     await asyncio.to_thread(profile_columns.delay, str(document.id))
+    await asyncio.to_thread(index_table_rows.delay, str(document.id), document.org_id)
 
 
 async def _build_tabular_pipeline() -> TabularProcessingPipeline:
@@ -78,7 +85,7 @@ async def _build_tabular_pipeline() -> TabularProcessingPipeline:
         storage_service=await get_storage_factory().get_storage_service(),
         document_repository=await repositories.get_document_repository(),
         tabular_store=await repositories.get_tabular_store(),
-        queue_profiling=_queue_profiling,
+        queue_follow_ups=_queue_tabular_follow_ups,
     )
 
 
@@ -108,7 +115,31 @@ async def _process(document_id: UUID) -> None:
         if not await _is_deleted(repository, document_id):
             raise
         logger.info("Document %s was deleted while being processed", document_id)
-        await _discard_vectors(document)
+        await _discard_vectors(document_id, document.org_id)
+
+
+async def _index_table_rows(document_id: UUID, org_id: str) -> None:
+    repositories = get_repository_factory()
+    repository = await repositories.get_document_repository()
+    document = await repository.get_by_id(document_id)
+    if document is not None and document.status != DocumentStatus.DELETING:
+        try:
+            indexer = RowIndexer(
+                document_repository=repository,
+                tabular_store=await repositories.get_tabular_store(),
+                embedding_provider=await get_embedding_provider_factory().get(),
+                vector_store=await get_vector_store_factory().get(),
+            )
+            await indexer.index(document)
+            if not await _is_deleted(repository, document_id):
+                return
+        except Exception:
+            if not await _is_deleted(repository, document_id):
+                raise
+    # Also if it was deleted before this run: an earlier one may have been cut
+    # off after storing vectors.
+    logger.info("Document %s was deleted, its rows are not indexed", document_id)
+    await _discard_vectors(document_id, org_id)
 
 
 async def _is_deleted(repository: IDocumentRepository, document_id: UUID) -> bool:
@@ -121,15 +152,13 @@ async def _delete_vectors(document_id: UUID, org_id: str) -> None:
     await vector_store.delete(document_id, org_id)
 
 
-async def _discard_vectors(document: Document) -> None:
+async def _discard_vectors(document_id: UUID, org_id: str) -> None:
     """Delete the vectors of a deleted document, via a retried task if that fails now."""
     try:
-        await _delete_vectors(document.id, document.org_id)
+        await _delete_vectors(document_id, org_id)
     except VectorStoreError:
-        logger.warning("Could not delete the vectors of document %s, queueing it", document.id)
-        await asyncio.to_thread(
-            delete_document_vectors.delay, str(document.id), document.org_id
-        )
+        logger.warning("Could not delete the vectors of document %s, queueing it", document_id)
+        await asyncio.to_thread(delete_document_vectors.delay, str(document_id), org_id)
 
 
 def _error_reason(exc: BaseException) -> str:
@@ -185,6 +214,18 @@ class ProcessDocumentTask(DeadLetterTask):
 def process_document(document_id: str) -> None:
     """Run the pipeline for the document's type, updating its status throughout."""
     run_async(_process(UUID(document_id)))
+
+
+@celery_app.task(
+    name="ingestion.index_table_rows",
+    base=DeadLetterTask,
+    ignore_result=True,
+    dont_autoretry_for=(VectorDimensionMismatchError,),
+    **RETRY_KWARGS,
+)
+def index_table_rows(document_id: str, org_id: str) -> None:
+    """Make the stored rows of a spreadsheet searchable by meaning."""
+    run_async(_index_table_rows(UUID(document_id), org_id))
 
 
 @celery_app.task(

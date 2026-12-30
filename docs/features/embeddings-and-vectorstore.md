@@ -25,8 +25,9 @@ is the first embedding provider and Qdrant the first vector store. The
   `search(query_vector, top_k, filters) -> list[ScoredChunk]` (most similar first),
   `delete(doc_id, org_id)` and `list_documents(org_id) -> dict[UUID, str]` (id and source name of every document
   with stored chunks).
-- `app.domain.processing.ChunkFilter` — required `org_id`, plus optional `doc_id`, `chunk_id`, `source` and
-  `page`. Every field that is set must match.
+- `app.domain.processing.ChunkFilter` — required `org_id`, plus optional `doc_id`, `chunk_id`, `source`,
+  `page` and `table_name`. Every field that is set must match. `kind` is `ChunkKind.TEXT` by default,
+  `ChunkKind.TABLE_ROW` for spreadsheet rows, or `None` for both.
 - `app.domain.processing.ScoredChunk` — a `DocumentChunk` and its `score` (higher is closer).
 - `app.domain.processing.VectorStoreError` — raised when the store fails; its message never holds stored
   content. The subclass `VectorDimensionMismatchError` means a vector has the wrong length.
@@ -51,6 +52,9 @@ is the first embedding provider and Qdrant the first vector store. The
   listing filters on `org_id`; `ChunkFilter` can't be built without one, so an unscoped query can't be expressed.
 - **`upsert` takes the vectors as a second list**, and `delete` takes an `org_id`; the backlog's signatures
   have neither. `DocumentChunk` holds no vector, and a delete by document id alone would not be scoped.
+- **Spreadsheet rows share the collection but are only found if asked for** with `kind`. Their points also have a
+  `kind`, `table_name` and `row_index`; a point without a `kind` is text, so nothing had to be migrated. `delete` and
+  `list_documents` cover both kinds. See [row search](tabular-answer-modes.md#row-search).
 - The collection is created on the first upsert, sized to that vector. Before that, searches return nothing
   and deletes do nothing.
 - Upserting a chunk again overwrites it. If a reprocessed document yields *fewer* chunks, the old extra ones
@@ -101,5 +105,6 @@ pytest tests/integration/vectorstore -q
 - STORY-016 — `IEmbeddingProvider`, `OpenAIEmbeddingProvider`, `EmbeddingProviderFactory`.
 - STORY-017 — `IVectorStore`, `QdrantVectorStore`, `VectorStoreFactory`.
 - STORY-018 — first use of both, by `TextProcessingPipeline`.
+- STORY-032 — `ChunkKind`, `TableRowRef`, `DocumentChunk.row`, and the filters `kind` and `table_name`.
 - Fix outside the backlog — `IVectorStore.list_documents`, for the
   [orphaned vector cleanup](document-upload.md#cleaning-up-vectors-of-deleted-documents).

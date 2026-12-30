@@ -12,8 +12,10 @@ from app.core.settings import Settings
 from app.core.vector_store_factory import VectorStoreFactory
 from app.domain.processing import (
     ChunkFilter,
+    ChunkKind,
     DocumentChunk,
     ScoredChunk,
+    TableRowRef,
     VectorDimensionMismatchError,
 )
 from app.infrastructure.vectorstore import qdrant
@@ -137,6 +139,42 @@ async def test_upserting_a_chunk_again_overwrites_it(store: QdrantVectorStore) -
     await store.upsert([updated], [X])
 
     assert _found(await store.search(X, 10, ChunkFilter(org_id=ORG))) == [updated]
+
+
+async def test_spreadsheet_rows_are_only_found_when_asked_for(store: QdrantVectorStore) -> None:
+    passage = _chunk(uuid4())
+    book, csv = uuid4(), uuid4()
+    sales, costs, unnamed = (
+        DocumentChunk(document_id, ORG, index, "a row", "a.xlsx", row=TableRowRef(table, 7))
+        for document_id, index, table in ((book, 0, "Sales"), (book, 1, "Costs"), (csv, 0, None))
+    )
+    # The passage is the worst match, and is stored as before there were rows.
+    await store.upsert([passage, sales, costs, unnamed], [Y, X, X, X])
+
+    async def _search(**conditions: object) -> set[DocumentChunk]:
+        filters = ChunkFilter(org_id=ORG, **conditions)  # type: ignore[arg-type]
+        return set(_found(await store.search(X, 10, filters)))
+
+    rows = ChunkKind.TABLE_ROW
+    assert await _search() == {passage}
+    assert await _search(kind=None) == {passage, sales, costs, unnamed}
+    assert await _search(kind=rows) == {sales, costs, unnamed}
+    assert await _search(kind=rows, doc_id=book, table_name="Costs") == {costs}
+    assert await _search(kind=rows, doc_id=csv) == {unnamed}
+    assert await store.search(X, 10, ChunkFilter(org_id="org-2", kind=None)) == []
+
+
+async def test_spreadsheet_rows_are_listed_and_deleted_like_other_chunks(
+    store: QdrantVectorStore,
+) -> None:
+    document_id = uuid4()
+    row = DocumentChunk(document_id, ORG, 0, "a row", "a.csv", row=TableRowRef(None, 0))
+    await store.upsert([row], [X])
+    assert await store.list_documents(ORG) == {document_id: "a.csv"}
+
+    await store.delete(document_id, org_id=ORG)
+
+    assert await store.search(X, 10, ChunkFilter(org_id=ORG, kind=None)) == []
 
 
 async def test_dimension_mismatch_is_a_clear_error(store: QdrantVectorStore) -> None:

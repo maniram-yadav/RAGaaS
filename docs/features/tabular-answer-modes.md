@@ -3,10 +3,15 @@
 ## Overview
 
 Answers a question from the table and columns that [column selection](tabular-column-selection.md) chose. Implements the
-row-lookup mode of plan §4.2: filter, sum, average, count or list the rows of the
-[tabular store](tabular-store.md). An LLM only reads the conditions ("in March") out of the question. They are checked in
-code, and the value is computed without the LLM. The other mode, semantic search over rows, is STORY-032. Nothing calls
-this yet; STORY-033 will.
+two answer modes of plan §4.2:
+
+- **Row lookup** for analytical questions: filter, sum, average, count or list the rows of the
+  [tabular store](tabular-store.md). An LLM only reads the conditions ("in March") out of the question. They are checked
+  in code, and the value is computed without the LLM.
+- **[Row search](#row-search)** for descriptive questions ("which rows mention late delivery?"): find the rows closest in
+  meaning, using embeddings.
+
+Nothing calls the answerers yet; STORY-033 will. Rows are already indexed for the search after every upload.
 
 ## Interfaces / contracts
 
@@ -18,11 +23,17 @@ In `app.domain.processing`:
 - `TabularAnswer` — `table_name`, `columns`, `filters`, `row_count`, and either `aggregation` with `value`, or `rows`.
   - **Check `is_answered` first.** If anything is in `unresolved`, there is no value, no rows and no `row_count`.
   - `rows` holds at most 100 rows (`MAX_RESULT_ROWS`) with only the selected columns; `row_count` is the full number.
+    For row search see `scores` below.
   - `value` is `None` for a sum or average if no matching row has a number.
   - `skipped_cells` counts cells left out of a sum or average because they aren't numbers, such as "N/A".
+  - `scores` is only set by row search. The rows are then the closest ones, best first, **not proven matches**, and
+    `row_count` is just their number. Don't present either as exact.
 - `UnresolvedPart(text, reason)` — a part of the question that couldn't be used, with a reason that can be shown to the user.
+- `SerializedRowRetriever(store, embedding_provider, vector_store, max_rows=20)` — the row search.
+- `RowIndexer(document_repository, tabular_store, embedding_provider, vector_store).index(document)` — makes the rows
+  searchable.
 
-Import these from their own modules, because re-exporting them would be an import cycle:
+Import the row lookup from its own modules, because re-exporting them would be an import cycle:
 
 ```python
 from app.domain.processing.filter_extraction import FilterExtractor
@@ -30,6 +41,8 @@ from app.domain.processing.row_lookup import RowLookupAnswerer
 
 RowLookupAnswerer(store, FilterExtractor(llm))
 ```
+
+## Row lookup
 
 ### Reading the conditions
 
@@ -77,10 +90,50 @@ alternatives, and times relative to today.
   wrong operator for "over", isn't noticed. `filters` shows what was applied, so show it with the answer.
 - The question, and the names, descriptions and sample values of the selected columns, are sent to the LLM unmasked.
 
+## Row search
+
+### Indexing
+
+- `ingestion.index_table_rows(document_id, org_id)`, in `app.workers.ingestion_tasks`, runs `RowIndexer`. It is queued
+  once the rows are stored, together with column profiling.
+- **`ready` doesn't mean searchable by meaning.** Indexing never changes `Document.status`, so an embedding outage doesn't
+  keep the values of a spreadsheet from being looked up. It is retried, then dead-lettered; queue the task again to repair it.
+- Each row becomes a text: `Table: <sheet or file name>`, then `<column>: <value>` per line. Blank cells and blank rows are
+  left out. A row over 1,000 characters is split into several chunks, all naming the table and column. Names are cut to
+  100 characters.
+- The chunks go into the same vector store as other documents, with `kind`, `table_name` and `row_index` added, see
+  [embeddings and vector store](embeddings-and-vectorstore.md#behaviour-worth-knowing).
+- The document's old vectors are deleted first. Chunks are embedded and stored 256 at a time, so only those vectors are in
+  memory. The document's first chunk is stored last, which marks the index as complete.
+- **Tables over 50,000 rows (`MAX_INDEXED_ROWS`) are not indexed**, and a warning is logged. This limits embedding cost and
+  vector storage. The other tables of the file still are.
+- If the document is deleted meanwhile, the task notices before the next batch or at its end, and removes what it stored.
+- Spreadsheets processed before STORY-032 aren't indexed until `index_table_rows` is queued for them.
+
+### Searching
+
+- The rows are complete, not just the selected columns, since a remark alone doesn't say which order it is about.
+- At most 20 rows are returned (`MAX_SIMILAR_ROWS`). There is no minimum similarity, because a sensible value depends on
+  the embedding model: unrelated rows are returned if nothing better exists.
+- Unresolved, with a reason: no stored rows, a table too large to index, or an index that is missing or incomplete.
+- `TabularAnswerError` means that the embedding provider or the vector store failed.
+- The search is limited to the org, the document and the table. The cells come from the tabular store, which checks the
+  org again.
+
+### Limits
+
+- Conditions are not applied: "late deliveries in March" also returns other months. `filters` is always empty.
+- It can't find *all* matching rows, only the closest ones. In large tables Qdrant's search is approximate too: with
+  10,000 random vectors it returned about 95% of the true closest 20.
+- **Chat doesn't find rows yet.** `SemanticRetriever` leaves them out on purpose: many similar rows would crowd out other
+  documents, and a few of them would give wrong totals that look right. STORY-033 connects them to chat.
+- All cells of indexed tables are sent to the embedding provider unmasked.
+
 ## Config knobs
 
-None added. The LLM passed in uses `system_config.llm.*`; the call sets its own temperature (0) and output limit (1,000
-tokens). See [docs/reference/configuration.md](../reference/configuration.md).
+None added; the limits above are constants. The LLM passed in uses `system_config.llm.*`; the call sets its own temperature
+(0) and output limit (1,000 tokens). Row search uses the
+[embedding and vector store keys](embeddings-and-vectorstore.md#config-knobs). See [docs/reference/configuration.md](../reference/configuration.md).
 
 ## Testing
 
@@ -91,8 +144,17 @@ From `backend/`:
 - `pytest tests/integration/db/postgres/test_row_lookup.py -q` (needs Docker) — a parsed CSV in Postgres: the same values
   with pandas and computed by the store, and isolation between orgs.
 
-The LLM is scripted. The tests prove how its answers are checked and used, not how well a real model reads a question.
+- `pytest tests/unit/domain/processing/test_row_search.py -q` — relevant rows first, one sheet only, long rows, missing,
+  partial and too large indexes, outages, batches, deletion, the text of a row.
+- `pytest tests/unit/workers/test_ingestion_tasks.py -q` — the indexing task: repeated, failed, deleted meanwhile.
+- `pytest tests/integration/vectorstore -q` (needs Docker) — row search in Qdrant; rows are kept out of chat's retriever.
+- `pytest tests/integration/documents/test_upload_processing.py -q` (needs Docker) — upload through a real worker to
+  rows found by meaning, and isolation between orgs.
+
+The LLM is scripted and embeddings are fakes that compare words. The tests prove how their results are checked and used,
+not how well a real model reads a question or recognizes similar meaning.
 
 ## Story references
 
 - STORY-031 — `TabularAnswerer`, `RowLookupAnswerer`, `FilterExtractor`.
+- STORY-032 — `SerializedRowRetriever`, `RowIndexer`, `TabularAnswer.scores`.

@@ -23,8 +23,8 @@ described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
 - `TabularProcessingPipeline` (STORY-026) — for `.xlsx`/`.csv`. `transform()` returns the loader's
   [schema](document-loaders.md#the-tabular-schema) and tables as a `TabularContent`. `load()` stores the schema as
   `Document.schema_json` through `IDocumentRepository.update_schema`, then every table's rows in the
-  [tabular store](tabular-store.md), then queues [column profiling](tabular-column-profiling.md). It needs no
-  embedding provider or vector store.
+  [tabular store](tabular-store.md), then queues [column profiling](tabular-column-profiling.md) and
+  [row indexing](tabular-answer-modes.md#indexing). It needs no embedding provider or vector store itself.
 - `app.workers.ingestion_tasks._PIPELINE_BUILDERS` — file types that don't use the text pipeline. Another pipeline
   is one new entry.
 - `DocumentChunk` — `document_id`, `org_id`, `index`, `content`, `source`, `page` (PDF only), and a
@@ -40,6 +40,8 @@ described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
   skipped.
 - `app.workers.ingestion_tasks.delete_document_vectors(document_id, org_id)` — retried removal of a deleted
   document's vectors, queued only if `process_document` could not remove them itself.
+- `app.workers.ingestion_tasks.index_table_rows(document_id, org_id)` — makes a spreadsheet's rows
+  [searchable by meaning](tabular-answer-modes.md#indexing), without touching the status.
 - `app.workers.async_bridge.run_async` — how synchronous tasks call async code: one long-lived event loop
   per worker process, because pooled asyncpg/Motor connections are bound to the loop that opened them.
 - `app.workers.celery_app.TASK_MODULES` — modules a worker imports at startup. A new task module is one
@@ -65,8 +67,8 @@ described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
 - Until the worker notices, usually moments later, a deleted document's chunks can briefly be searchable. They stay
   until the [cleanup](document-upload.md#cleaning-up-vectors-of-deleted-documents) is run if the worker process dies
   in that moment, if the database can't be read then, or if both the vector store and the broker are down.
-- **A `ready` spreadsheet can't answer questions yet.** Its schema and rows are stored, but answering from them is
-  STORY-030 to STORY-033. Spreadsheets uploaded before STORY-026 are `failed` and must be uploaded again. Those
+- **A `ready` spreadsheet can't answer questions in chat yet.** Its schema and rows are stored and its rows are indexed
+  soon after, but chat only uses them from STORY-033 on. Spreadsheets uploaded before STORY-026 are `failed` and must be uploaded again. Those
   processed before STORY-029 are `ready` without rows until `process_document` is queued for them again.
 - A document with no extractable text (e.g. a scanned PDF) becomes `ready` with zero chunks and a
   worker warning.
@@ -111,4 +113,5 @@ To run a worker locally: `celery -A app.workers.celery_app worker` (from `backen
 - STORY-018 — `TextProcessingPipeline.load()` embeds and stores chunks; `Document.error_reason`.
 - STORY-026 — `TabularProcessingPipeline` and the pipeline choice per file type.
 - STORY-029 — `TabularProcessingPipeline` stores the rows too.
+- STORY-032 — `index_table_rows`.
 - Fix outside the backlog — no vectors are left when a document is deleted during processing.

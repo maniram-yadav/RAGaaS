@@ -9,7 +9,7 @@ only ever sent as bound parameters, never written into the SQL.
 from __future__ import annotations
 
 import operator
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from decimal import Decimal
 from itertools import islice
 from typing import Any
@@ -118,6 +118,26 @@ class PostgresTabularStore(ITabularStore):
         if aggregation is None:
             return values
         return [{aggregation.function.value: _to_number(value)} for value in values]
+
+    async def get_rows(
+        self,
+        document_id: UUID,
+        org_id: str,
+        table_name: str | None,
+        row_indexes: Collection[int],
+    ) -> dict[int, dict[str, Any]]:
+        statement = (
+            select(TabularRowModel.row_index, TabularRowModel.data)
+            .join(DocumentModel, DocumentModel.id == TabularRowModel.document_id)
+            .where(
+                TabularRowModel.document_id == document_id,
+                TabularRowModel.table_name.is_not_distinct_from(table_name),
+                TabularRowModel.row_index.in_(row_indexes),
+                DocumentModel.org_id == org_id,
+            )
+        )
+        async with self._sessionmaker() as session:
+            return {index: data for index, data in await session.execute(statement)}
 
 
 async def _check_document(session: AsyncSession, document_id: UUID, org_id: str) -> None:

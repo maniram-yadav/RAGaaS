@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import math
 import operator
 import re
-from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -172,6 +173,16 @@ class InMemoryTabularStore(ITabularStore):
             total /= len(numbers)
         return [{function.value: total}]
 
+    async def get_rows(
+        self,
+        document_id: UUID,
+        org_id: str,
+        table_name: str | None,
+        row_indexes: Collection[int],
+    ) -> dict[int, dict[str, Any]]:
+        rows = await self.query_rows(document_id, org_id, table_name)
+        return {index: rows[index] for index in row_indexes if 0 <= index < len(rows)}
+
 
 def _kind(value: Any) -> str:
     if isinstance(value, bool) or value is None:
@@ -275,6 +286,10 @@ class WordEmbeddingProvider(IEmbeddingProvider):
         return vector
 
 
+def _cosine(a: Vector, b: Vector) -> float:
+    return sum(x * y for x, y in zip(a, b, strict=True)) / (math.hypot(*a) * math.hypot(*b))
+
+
 class InMemoryVectorStore(IVectorStore):
     """`IVectorStore` holding `(chunk, vector)` pairs by chunk id."""
 
@@ -292,7 +307,18 @@ class InMemoryVectorStore(IVectorStore):
     async def search(
         self, query_vector: Vector, top_k: int, filters: ChunkFilter
     ) -> list[ScoredChunk]:
-        raise NotImplementedError("Ingestion never searches")
+        found = [
+            ScoredChunk(chunk, _cosine(query_vector, vector))
+            for chunk, vector in self.stored.values()
+            if chunk.org_id == filters.org_id
+            and filters.doc_id in (None, chunk.document_id)
+            and filters.chunk_id in (None, chunk.id)
+            and filters.source in (None, chunk.source)
+            and filters.page in (None, chunk.page)
+            and filters.kind in (None, chunk.kind)
+            and filters.table_name in (None, chunk.row and chunk.row.table_name)
+        ]
+        return sorted(found, key=lambda result: result.score, reverse=True)[:top_k]
 
     async def delete(self, doc_id: UUID, org_id: str) -> None:
         self.stored = {

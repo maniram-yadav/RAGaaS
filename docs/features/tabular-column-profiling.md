@@ -50,8 +50,8 @@ itself with `register_tabular_profile_repository(name)`.
   an import cycle with `app.domain.generation`.
 - `app.workers.tabular_tasks.profile_columns(document_id)` — the Celery task running it, with the usual
   `RETRY_KWARGS` / `DeadLetterTask`.
-- `TabularProcessingPipeline.load()` queues that task through its `queue_profiling` argument, after storing the
-  schema. If queueing fails, `process_document` is retried and the document isn't `ready`.
+- `TabularProcessingPipeline.load()` queues that task through its `queue_follow_ups` argument, after storing the
+  schema and the rows. If queueing fails, `process_document` is retried and the document isn't `ready`.
 - `InvalidColumnDescriptionsError` — the LLM's answers were unusable.
 
 How it behaves:

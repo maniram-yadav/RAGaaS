@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.domain.processing import ChunkFilter, IVectorStore
+from app.domain.processing import ChunkFilter, ChunkKind, IVectorStore
 
 
 def test_interface_cannot_be_instantiated() -> None:
@@ -21,3 +21,7 @@ def test_filter_requires_an_org_id() -> None:
         ChunkFilter()  # type: ignore[call-arg]
     with pytest.raises(ValueError, match="org_id"):
         ChunkFilter(org_id="")
+
+
+def test_a_filter_leaves_out_spreadsheet_rows_unless_told_otherwise() -> None:
+    assert ChunkFilter(org_id="org-1").kind is ChunkKind.TEXT

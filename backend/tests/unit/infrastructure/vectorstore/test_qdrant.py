@@ -154,6 +154,9 @@ async def test_search_and_delete_always_send_the_org_condition() -> None:
         [org_condition],
         [org_condition, doc_condition],
     ]
+    # A search leaves out spreadsheet rows; a delete must not.
+    is_row = {"key": "kind", "match": {"value": "table_row"}}
+    assert [sent.get("must_not") for sent in filters_sent] == [[is_row], None]
 
 
 @pytest.mark.asyncio

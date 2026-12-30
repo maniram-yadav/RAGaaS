@@ -30,6 +30,10 @@ class TabularAnswer:
     If anything is `unresolved` there is no result at all, because one that
     ignores part of the question would look like the answer. Always check
     `is_answered` first.
+
+    With `scores`, the rows were found by meaning: they are the ones closest to
+    the question, best first. Nothing proves that they answer it or that there
+    are no others, so don't present them, or their number, as exact.
     """
 
     # The sheet of a workbook; `None` for a CSV file.
@@ -39,7 +43,8 @@ class TabularAnswer:
     #: The conditions applied, all of which hold for the rows used.
     filters: tuple[RowFilter, ...] = ()
     unresolved: tuple[UnresolvedPart, ...] = ()
-    #: How many rows matched. It can be more than `rows` holds.
+    #: How many rows matched. It can be more than `rows` holds. With `scores`,
+    #: just the number of `rows`.
     row_count: int | None = None
     #: The rows found, with only `columns`. Empty if a value was computed.
     rows: tuple[dict[str, Any], ...] = ()
@@ -50,12 +55,17 @@ class TabularAnswer:
     #: Cells of the matching rows left out of a sum or average because they
     #: hold something other than a number. Blank cells are not included.
     skipped_cells: int = 0
+    #: How similar each of `rows` is to the question (higher is closer), if they
+    #: were found by meaning. Only comparable within one answer.
+    scores: tuple[float, ...] = ()
 
     def __post_init__(self) -> None:
         if self.unresolved and (self.row_count is not None or self.rows or self.value is not None):
             raise ValueError("An answer with unresolved parts must not have a result")
         if not self.unresolved and self.row_count is None:
             raise ValueError("A result needs the number of rows it is based on")
+        if self.scores and len(self.scores) != len(self.rows):
+            raise ValueError("Either every row has a score or none has")
 
     @property
     def is_answered(self) -> bool:
@@ -89,3 +99,17 @@ class TabularAnswerer(ABC):
             TabularAnswerError: if the question can't be worked on, e.g. in an
                 LLM outage.
         """
+
+
+def table_columns(
+    selection: ColumnSelection, profiles: Sequence[TabularColumnProfile]
+) -> list[TabularColumnProfile]:
+    """Return all columns of the selected table, checking the selection against them.
+
+    Raises:
+        ValueError: if the table or a selected column isn't in `profiles`.
+    """
+    columns = [p for p in profiles if p.table_name == selection.table_name]
+    if not columns or not set(selection.columns) <= {p.column_name for p in columns}:
+        raise ValueError("The selected table or a selected column is not in the profiles")
+    return columns

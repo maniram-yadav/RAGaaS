@@ -415,3 +415,17 @@ async def test_deleting_a_document_deletes_its_rows(
 
     assert await _count_rows(postgres_sessionmaker, document_id) == 0
     assert await _count_rows(postgres_sessionmaker, kept_id) == 2
+
+
+async def test_rows_are_returned_by_position(
+    postgres_sessionmaker: Sessionmaker, store: PostgresTabularStore, document_id: UUID
+) -> None:
+    rows = [{"n": n} for n in range(5)]
+    await store.store_rows(document_id, ORG, None, rows)
+    await store.store_rows(document_id, ORG, "Sheet", [{"n": "other table"}])
+
+    assert await store.query_rows(document_id, ORG, None) == rows
+    assert await store.get_rows(document_id, ORG, None, [3, 0, 99]) == {0: rows[0], 3: rows[3]}
+    assert await store.get_rows(document_id, ORG, "Sheet", [0, 1]) == {0: {"n": "other table"}}
+    assert await store.get_rows(document_id, ORG, None, []) == {}
+    assert await store.get_rows(document_id, OTHER_ORG, None, [0]) == {}

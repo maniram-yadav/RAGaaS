@@ -21,7 +21,12 @@ import pandas as pd
 from app.domain.processing.column_profile import TabularColumnProfile
 from app.domain.processing.column_selection import AnswerMode, ColumnSelection
 from app.domain.processing.filter_extraction import Condition, FilterExtractor, PartialDate
-from app.domain.processing.tabular_answer import TabularAnswer, TabularAnswerer, UnresolvedPart
+from app.domain.processing.tabular_answer import (
+    TabularAnswer,
+    TabularAnswerer,
+    UnresolvedPart,
+    table_columns,
+)
 from app.domain.processing.tabular_store import (
     AggregateFunction,
     Aggregation,
@@ -96,10 +101,8 @@ class RowLookupAnswerer(TabularAnswerer):
     ) -> TabularAnswer:
         if selection.mode is not AnswerMode.ANALYTICAL:
             raise ValueError("Only analytical questions can be answered by row lookup")
-        all_columns = [p for p in profiles if p.table_name == selection.table_name]
+        all_columns = table_columns(selection, profiles)
         columns = [p for p in all_columns if p.column_name in selection.columns]
-        if not all_columns or {p.column_name for p in columns} != set(selection.columns):
-            raise ValueError("The selected table or a selected column is not in the profiles")
 
         extracted = await self._filter_extractor.extract(question, selection, columns)
         table = _Table(self._store, document_id, org_id, selection.table_name)

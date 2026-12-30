@@ -12,7 +12,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from uuid import UUID
 
-from app.domain.processing.chunking import DocumentChunk
+from app.domain.processing.chunking import ChunkKind, DocumentChunk
 from app.domain.processing.embedding import Vector
 
 
@@ -22,6 +22,10 @@ class ChunkFilter:
 
     `org_id` is required, so a search that isn't scoped to one tenant can't be
     expressed.
+
+    Rows of spreadsheets are only found if `kind` asks for them. Among passages
+    of text they would crowd out other documents, and a few similar rows can't
+    answer a question about a whole table. `kind=None` matches every chunk.
     """
 
     org_id: str
@@ -29,6 +33,9 @@ class ChunkFilter:
     chunk_id: UUID | None = None
     source: str | None = None
     page: int | None = None
+    kind: ChunkKind | None = ChunkKind.TEXT
+    # The sheet of a workbook. A CSV file's only table has no name to filter by.
+    table_name: str | None = None
 
     def __post_init__(self) -> None:
         if not self.org_id:
@@ -76,8 +83,11 @@ class IVectorStore(ABC):
 
     @abstractmethod
     async def delete(self, doc_id: UUID, org_id: str) -> None:
-        """Delete all chunks of `org_id`'s document `doc_id`; a no-op if there are none."""
+        """Delete all chunks of `org_id`'s document `doc_id`, of every kind.
+
+        A no-op if there are none.
+        """
 
     @abstractmethod
     async def list_documents(self, org_id: str) -> dict[UUID, str]:
-        """Return the id and source name of every document `org_id` has chunks of."""
+        """Return the id and source name of every document `org_id` has chunks of, of any kind."""

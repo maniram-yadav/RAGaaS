@@ -29,7 +29,8 @@ class TabularProcessingPipeline(BaseProcessingPipeline[TabularContent]):
     """ETL for XLSX/CSV: extract the schema and the rows, and store both.
 
     Stores no chunks: splitting rows like prose would separate values from
-    their column names. Searching rows is a later step (plan §4.2).
+    their column names. The rows are made searchable by a follow-up task, see
+    `RowIndexer`.
     """
 
     def __init__(
@@ -37,7 +38,7 @@ class TabularProcessingPipeline(BaseProcessingPipeline[TabularContent]):
         storage_service: IStorageService,
         document_repository: IDocumentRepository,
         tabular_store: ITabularStore,
-        queue_profiling: Callable[[Document], Awaitable[None]],
+        queue_follow_ups: Callable[[Document], Awaitable[None]],
     ) -> None:
         """Create the pipeline.
 
@@ -45,13 +46,14 @@ class TabularProcessingPipeline(BaseProcessingPipeline[TabularContent]):
             storage_service: Where the uploaded file is read from.
             document_repository: Where the schema is stored.
             tabular_store: Where the rows are stored.
-            queue_profiling: Starts the separate background step that describes
-                the columns. Awaited once the schema it reads is stored.
+            queue_follow_ups: Starts the separate background steps that describe
+                the columns and index the rows. Awaited once the schema and the
+                rows they read are stored.
         """
         super().__init__(storage_service)
         self._document_repository = document_repository
         self._tabular_store = tabular_store
-        self._queue_profiling = queue_profiling
+        self._queue_follow_ups = queue_follow_ups
 
     def transform(self, document: Document, raw_document: RawDocument) -> TabularContent:
         """Return the schema and the tables the loader extracted."""
@@ -60,9 +62,9 @@ class TabularProcessingPipeline(BaseProcessingPipeline[TabularContent]):
         return TabularContent(raw_document.schema, raw_document.tables)
 
     async def load(self, document: Document, transformed: TabularContent) -> None:
-        """Store the schema and rows, replacing those of an earlier run, and queue profiling.
+        """Store the schema and rows, replacing those of an earlier run, and queue the rest.
 
-        Profiling comes last, so that a retry after failing to store the rows
+        Queueing comes last, so that a retry after failing to store the rows
         doesn't pay for describing the columns again.
 
         Raises:
@@ -82,4 +84,4 @@ class TabularProcessingPipeline(BaseProcessingPipeline[TabularContent]):
             sum(table.row_count for table in transformed.tables),
             len(transformed.tables),
         )
-        await self._queue_profiling(document)
+        await self._queue_follow_ups(document)

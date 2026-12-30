@@ -42,11 +42,14 @@ from app.domain.ingestion.loaders import LoaderFactory
 from app.domain.processing import (
     AggregateFunction,
     Aggregation,
+    AnswerMode,
     ChunkFilter,
+    ColumnSelection,
     EmbeddingProviderError,
     FilterOperator,
     IEmbeddingProvider,
     RowFilter,
+    SerializedRowRetriever,
     TabularColumnProfile,
 )
 from app.domain.users.entities import User
@@ -307,7 +310,9 @@ async def test_the_schema_of_an_uploaded_spreadsheet_is_persisted(
             assert document.status is DocumentStatus.READY
             loader = LoaderFactory.get_loader(document.file_type)
             assert document.schema_json == loader.load(BytesIO(content), filename=filename).schema
-            assert await _stored_payloads(qdrant, document) == []
+            # Rows may be indexed by now, but nothing is stored as a passage of text.
+            payloads = await _stored_payloads(qdrant, document)
+            assert all(payload["kind"] == "table_row" for _, payload in payloads)
 
 
 async def test_the_columns_of_an_uploaded_spreadsheet_are_profiled(
@@ -392,6 +397,49 @@ async def test_the_rows_of_an_uploaded_spreadsheet_are_queryable_once_it_is_read
 
     await repository.delete(document.id)
     assert await tabular_store.query_rows(document.id, document.org_id, None) == []
+
+
+async def test_the_rows_of_an_uploaded_spreadsheet_are_found_by_meaning(
+    worker_app: Celery,
+    client: AsyncClient,
+    repository: PostgresDocumentRepository,
+    tabular_store: PostgresTabularStore,
+    qdrant: AsyncQdrantClient,
+) -> None:
+    """STORY-032: uploaded rows are searchable, but not as passages for chat."""
+    embedder, vectors = FakeEmbeddingProvider(), QdrantVectorStore(qdrant)
+    csv = b"id,note\n1,perfect\n2,arrived late\n3,wrong colour\n"
+    # The fake provider only recognizes equal texts, so ask with the text of a row.
+    question = "Table: orders.csv\nid: 2\nnote: arrived late"
+
+    with start_worker(worker_app, perform_ping_check=False):
+        document = await _upload_and_wait(client, repository, "orders.csv", csv)
+        assert document.status is DocumentStatus.READY
+        columns = [
+            TabularColumnProfile(document.id, None, c, "string", "", []) for c in ("id", "note")
+        ]
+        selection = ColumnSelection(None, ("note",), AnswerMode.DESCRIPTIVE, None, 0.9)
+        retriever = SerializedRowRetriever(tabular_store, embedder, vectors)
+
+        async with asyncio.timeout(30):
+            while True:
+                answer = await retriever.answer(
+                    question, document.id, document.org_id, selection, columns
+                )
+                if answer.is_answered:
+                    break
+                await asyncio.sleep(0.05)
+
+    assert answer.rows[0] == {"id": 2, "note": "arrived late"}
+    assert answer.scores[0] == pytest.approx(1.0, abs=1e-4)
+    assert (answer.row_count, len(answer.rows)) == (3, 3)
+    foreign = await retriever.answer(question, document.id, "another-org", selection, columns)
+    assert not foreign.is_answered
+
+    query = await embedder.embed_query(question)
+    assert await vectors.search(
+        query, 5, ChunkFilter(org_id=document.org_id, doc_id=document.id)
+    ) == []
 
 
 async def test_an_uploaded_txt_is_queryable_in_qdrant_with_its_metadata(

@@ -22,6 +22,8 @@ semantic part of plan §4.3. The [generation chain](generation-chain.md) of the
   caller must take that `org_id` from the authenticated user, never from the request.
 - A blank query or a `top_k` below 1 raises `ValueError` before the paid embedding request.
 - `EmbeddingProviderError` and `VectorStoreError` reach the caller unchanged. No matches is an empty list.
+- Rows of spreadsheets are only found if `filters.kind` asks for them, so chat doesn't see them, see
+  [row search](tabular-answer-modes.md#row-search).
 - There is no minimum score: weak matches are returned if nothing better exists.
 - The query must be embedded with the same provider and model as the stored chunks. A different model with the
   same vector length goes undetected.

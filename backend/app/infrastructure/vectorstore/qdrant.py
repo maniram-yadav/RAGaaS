@@ -3,7 +3,8 @@
 Self-registers under `"qdrant"` in `app.core.vector_store_factory`.
 
 All tenants share one collection. Every point carries its `org_id`, and every
-search and delete filters on it.
+search and delete filters on it. Points made from a spreadsheet row also carry
+their `kind`, `table_name` and `row_index`; points without a `kind` are text.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from qdrant_client.http.exceptions import (
 
 from app.core.settings import get_settings
 from app.core.vector_store_factory import register_vector_store
-from app.domain.processing.chunking import DocumentChunk
+from app.domain.processing.chunking import ChunkKind, DocumentChunk, TableRowRef
 from app.domain.processing.embedding import Vector
 from app.domain.processing.errors import VectorDimensionMismatchError, VectorStoreError
 from app.domain.processing.vector_store import ChunkFilter, IVectorStore, ScoredChunk
@@ -109,7 +110,7 @@ class QdrantVectorStore(IVectorStore):
 
     async def delete(self, doc_id: UUID, org_id: str) -> None:
         selector = models.FilterSelector(
-            filter=_to_qdrant_filter(ChunkFilter(org_id=org_id, doc_id=doc_id))
+            filter=_to_qdrant_filter(ChunkFilter(org_id=org_id, doc_id=doc_id, kind=None))
         )
         try:
             await _translate_errors(self._client.delete(self._collection, selector))
@@ -125,7 +126,7 @@ class QdrantVectorStore(IVectorStore):
                 points, offset = await _translate_errors(
                     self._client.scroll(
                         self._collection,
-                        scroll_filter=_to_qdrant_filter(ChunkFilter(org_id=org_id)),
+                        scroll_filter=_to_qdrant_filter(ChunkFilter(org_id=org_id, kind=None)),
                         limit=_SCROLL_PAGE_SIZE,
                         offset=offset,
                         with_payload=["doc_id", "source"],
@@ -195,7 +196,7 @@ def _check_dimension(vector: Vector, expected: int) -> None:
 
 
 def _to_payload(chunk: DocumentChunk) -> dict[str, Any]:
-    return {
+    payload: dict[str, Any] = {
         "org_id": chunk.org_id,
         "doc_id": str(chunk.document_id),
         "chunk_id": str(chunk.id),
@@ -204,6 +205,13 @@ def _to_payload(chunk: DocumentChunk) -> dict[str, Any]:
         "source": chunk.source,
         "page": chunk.page,
     }
+    if chunk.row is not None:
+        payload |= {
+            "kind": chunk.kind.value,
+            "table_name": chunk.row.table_name,
+            "row_index": chunk.row.index,
+        }
+    return payload
 
 
 def _to_chunk(payload: dict[str, Any]) -> DocumentChunk:
@@ -215,6 +223,9 @@ def _to_chunk(payload: dict[str, Any]) -> DocumentChunk:
         content=payload["content"],
         source=payload["source"],
         page=payload["page"],
+        row=TableRowRef(payload["table_name"], payload["row_index"])
+        if payload.get("kind") == ChunkKind.TABLE_ROW.value
+        else None,
     )
 
 
@@ -226,14 +237,20 @@ def _to_qdrant_filter(filters: ChunkFilter) -> models.Filter:
         "chunk_id": str(filters.chunk_id) if filters.chunk_id is not None else None,
         "source": filters.source,
         "page": filters.page,
+        "table_name": filters.table_name,
     }
+    is_row = _matches("kind", ChunkKind.TABLE_ROW.value)
+    must = [_matches(key, value) for key, value in wanted.items() if value is not None]
+    if filters.kind is ChunkKind.TABLE_ROW:
+        must.append(is_row)
+    # Text is what isn't a row: chunks stored before there were rows have no `kind`.
     return models.Filter(
-        must=[
-            models.FieldCondition(key=key, match=models.MatchValue(value=value))
-            for key, value in wanted.items()
-            if value is not None
-        ]
+        must=must, must_not=[is_row] if filters.kind is ChunkKind.TEXT else None
     )
+
+
+def _matches(key: str, value: str | int) -> models.Condition:
+    return models.FieldCondition(key=key, match=models.MatchValue(value=value))
 
 
 async def _translate_errors(call: Awaitable[_T]) -> _T:

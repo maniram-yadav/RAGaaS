@@ -17,12 +17,12 @@ from app.domain.processing import (
 
 
 def test_itabularstore_is_abstract_with_the_methods_of_the_story() -> None:
-    assert ITabularStore.__abstractmethods__ == {"store_rows", "query_rows"}
+    assert ITabularStore.__abstractmethods__ == {"store_rows", "query_rows", "get_rows"}
     with pytest.raises(TypeError):
         ITabularStore()  # type: ignore[abstract]
 
 
-@pytest.mark.parametrize("method", ["store_rows", "query_rows"])
+@pytest.mark.parametrize("method", ["store_rows", "query_rows", "get_rows"])
 @pytest.mark.parametrize("argument", ["org_id", "table_name"])
 def test_org_and_table_are_required_arguments(method: str, argument: str) -> None:
     parameter = inspect.signature(getattr(ITabularStore, method)).parameters[argument]

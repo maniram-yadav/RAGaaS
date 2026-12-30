@@ -9,18 +9,39 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from enum import Enum
 from typing import Any
 from uuid import UUID, uuid5
 
 from app.domain.processing.errors import InvalidChunkingConfigError
 
 
+class ChunkKind(str, Enum):
+    """What the text of a chunk was made from."""
+
+    #: A passage of a text, PDF or DOCX file.
+    TEXT = "text"
+    #: A row of a spreadsheet, or a part of a long one.
+    TABLE_ROW = "table_row"
+
+
+@dataclass(frozen=True, slots=True)
+class TableRowRef:
+    """The spreadsheet row a chunk was made from."""
+
+    # The sheet of a workbook; `None` for a CSV file.
+    table_name: str | None
+    #: The row's position in its table, from 0, as in `ITabularStore.get_rows`.
+    index: int
+
+
 @dataclass(frozen=True, slots=True)
 class DocumentChunk:
     """One embeddable piece of a document (plan §6 "DocumentChunk").
 
-    `page` is 1-indexed and only set for paginated sources (PDF). `org_id`
-    travels with every chunk so later consumers can scope by tenant.
+    `page` is 1-indexed and only set for paginated sources (PDF), and `row` only
+    for spreadsheets. `org_id` travels with every chunk so later consumers can
+    scope by tenant.
     """
 
     document_id: UUID
@@ -29,6 +50,11 @@ class DocumentChunk:
     content: str
     source: str
     page: int | None = None
+    row: TableRowRef | None = None
+
+    @property
+    def kind(self) -> ChunkKind:
+        return ChunkKind.TEXT if self.row is None else ChunkKind.TABLE_ROW
 
     @property
     def id(self) -> UUID:
@@ -37,7 +63,12 @@ class DocumentChunk:
         Tasks can be redelivered (`task_acks_late`), so whatever stores
         chunks must be able to overwrite rather than duplicate them.
         """
-        return uuid5(self.document_id, str(self.index))
+        return chunk_id(self.document_id, self.index)
+
+
+def chunk_id(document_id: UUID, index: int) -> UUID:
+    """Return the id of the document's chunk at `index`."""
+    return uuid5(document_id, str(index))
 
 
 @dataclass(frozen=True, slots=True)

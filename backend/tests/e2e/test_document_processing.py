@@ -185,7 +185,7 @@ async def test_uploads_are_processed_to_ready_by_a_worker(
             ]
             assert vector_store.chunks_of(UUID(body["id"]))
 
-        # Spreadsheets get a schema, visible through the API, instead of chunks.
+        # Spreadsheets get a schema, visible through the API, and stored rows.
         for filename in ("sample.csv", "sample.xlsx"):
             body = await _upload(client, filename, (FIXTURES_DIR / filename).read_bytes())
             assert body["schema_json"] is None
@@ -194,7 +194,6 @@ async def test_uploads_are_processed_to_ready_by_a_worker(
             processed = (await client.get(f"/api/documents/{body['id']}")).json()
             (table, *_) = processed["schema_json"]["tables"]
             assert table["columns"][0]["name"] == "product"
-            assert vector_store.chunks_of(UUID(body["id"])) == []
 
             document = await repository.get_by_id(UUID(body["id"]))
             assert document is not None
@@ -203,6 +202,16 @@ async def test_uploads_are_processed_to_ready_by_a_worker(
                     document.id, document.org_id, described["name"]
                 )
                 assert len(rows) == described["row_count"] > 0
+
+            # So is indexing: every row becomes searchable (STORY-032).
+            row_count = sum(t["row_count"] for t in processed["schema_json"]["tables"])
+            async with asyncio.timeout(20):
+                while True:
+                    chunks = vector_store.chunks_of(document.id)
+                    if len(chunks) >= row_count:
+                        break
+                    await asyncio.sleep(0.05)
+            assert all(chunk.row for chunk in chunks)
 
             # Profiling is a second task, so it may finish after `ready`.
             async with asyncio.timeout(20):

@@ -19,7 +19,7 @@ from tests.fakes import InMemoryDocumentRepository, InMemoryTabularStore
 def _pipeline(
     content: bytes,
     repository: InMemoryDocumentRepository,
-    queue_profiling: AsyncMock | None = None,
+    queue_follow_ups: AsyncMock | None = None,
     store: InMemoryTabularStore | None = None,
 ) -> TabularProcessingPipeline:
     storage = AsyncMock(spec=IStorageService)
@@ -28,7 +28,7 @@ def _pipeline(
         storage,
         repository,
         store or InMemoryTabularStore(repository),
-        queue_profiling or AsyncMock(),
+        queue_follow_ups or AsyncMock(),
     )
 
 
@@ -55,19 +55,22 @@ async def test_run_stores_the_schema_and_a_rerun_replaces_it() -> None:
     assert [c["name"] for c in schema["tables"][0]["columns"]] == ["new"]
 
 
-async def test_profiling_is_queued_once_the_schema_is_stored() -> None:
+async def test_follow_ups_are_queued_once_the_schema_and_rows_are_stored() -> None:
     repository = InMemoryDocumentRepository()
+    store = InMemoryTabularStore(repository)
     document = await repository.create(_document())
     queued = []
 
     async def _queue(queued_document: Document) -> None:
         stored = await repository.get_by_id(queued_document.id)
         assert stored is not None
-        queued.append((stored.id, stored.schema_json))
+        rows = await store.query_rows(stored.id, stored.org_id, None)
+        queued.append((stored.id, stored.schema_json, rows))
 
-    content = await _pipeline(b"a\n1\n", repository, AsyncMock(side_effect=_queue)).run(document)
+    pipeline = _pipeline(b"a\n1\n", repository, AsyncMock(side_effect=_queue), store)
+    content = await pipeline.run(document)
 
-    assert queued == [(document.id, content.schema)]
+    assert queued == [(document.id, content.schema, [{"a": 1}])]
 
 
 async def test_run_stores_every_row_and_a_rerun_replaces_them() -> None:
@@ -105,26 +108,26 @@ async def test_every_sheet_is_stored_under_its_own_name() -> None:
     assert await store.query_rows(document.id, org_id, "Costs") == [{"region": "South"}]
 
 
-async def test_a_failure_to_store_rows_is_reported_and_nothing_is_profiled() -> None:
+async def test_a_failure_to_store_rows_is_reported_and_nothing_is_queued() -> None:
     repository = InMemoryDocumentRepository()
     document = await repository.create(_document())
     store = AsyncMock(spec=ITabularStore)
     store.store_rows.side_effect = ConnectionError("db down")
-    queue_profiling = AsyncMock()
+    queue_follow_ups = AsyncMock()
 
     with pytest.raises(ConnectionError):
-        await _pipeline(b"a\n1\n", repository, queue_profiling, store).run(document)
+        await _pipeline(b"a\n1\n", repository, queue_follow_ups, store).run(document)
 
-    queue_profiling.assert_not_awaited()
+    queue_follow_ups.assert_not_awaited()
 
 
-async def test_a_deleted_document_is_reported_and_not_profiled() -> None:
-    queue_profiling = AsyncMock()
+async def test_a_deleted_document_is_reported_and_nothing_is_queued() -> None:
+    queue_follow_ups = AsyncMock()
 
     with pytest.raises(DocumentNotFoundError):
-        await _pipeline(b"a\n1\n", InMemoryDocumentRepository(), queue_profiling).run(_document())
+        await _pipeline(b"a\n1\n", InMemoryDocumentRepository(), queue_follow_ups).run(_document())
 
-    queue_profiling.assert_not_awaited()
+    queue_follow_ups.assert_not_awaited()
 
 
 async def test_a_loader_without_a_schema_is_refused() -> None:

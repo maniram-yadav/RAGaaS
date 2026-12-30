@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import math
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -80,7 +80,7 @@ class ITabularStore(ABC):
     """Persistence contract for the rows of a document's tables.
 
     A table is identified by the `name` it has in `Document.schema_json`: the
-    sheet of a workbook, or `None` for a CSV file. Both methods are scoped by
+    sheet of a workbook, or `None` for a CSV file. All methods are scoped by
     `org_id`; another org's document behaves exactly like one that doesn't
     exist. Deleting a document deletes its rows.
     """
@@ -129,4 +129,19 @@ class ITabularStore(ABC):
         use, and `count` is 0 if nothing matches.
 
         If `org_id` has no such document or table, there are no matching rows.
+        """
+
+    @abstractmethod
+    async def get_rows(
+        self,
+        document_id: UUID,
+        org_id: str,
+        table_name: str | None,
+        row_indexes: Collection[int],
+    ) -> dict[int, dict[str, Any]]:
+        """Return the rows at the given positions, by position.
+
+        A position counts from 0 in the order of the file, which is the order of
+        `query_rows` without filters. Positions without a row are left out, so
+        the result is empty if `org_id` has no such document or table.
         """

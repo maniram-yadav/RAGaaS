@@ -4,7 +4,7 @@
 
 Stores every row of an uploaded spreadsheet, typed and complete, and answers filtered lookups and aggregations over
 them. Implements the `tabular_store` of plan §4.2. `Document.schema_json` only describes a table with a few samples;
-the answer modes (STORY-031, STORY-032) will read the actual data from here.
+the [answer modes](tabular-answer-modes.md) read the actual data from here.
 
 ## Interfaces / contracts
 
@@ -16,6 +16,8 @@ In `app.domain.processing`:
     such document or it is being deleted.
   - `query_rows(document_id, org_id, table_name, filters=(), aggregation=None)` — the rows matching all filters, in
     the order of the file. With an aggregation, one row keyed by the function: `[{"sum": 12.5}]`.
+  - `get_rows(document_id, org_id, table_name, row_indexes)` — the rows at these positions of the file, counted from 0, as
+    a dict by position.
 - `RowFilter(column, operator, value)` with `FilterOperator`: `EQ`, `NE`, `LT`, `LTE`, `GT`, `GTE`.
 - `Aggregation(function, column)` with `AggregateFunction`: `SUM`, `AVG`, `COUNT`. Only `COUNT` works without a column.
 
@@ -26,7 +28,7 @@ In `app.domain.ingestion.loaders`: `TabularTable` holds one parsed table, and `R
 column names of the schema.
 
 `TabularProcessingPipeline` ([chunking-pipeline.md](chunking-pipeline.md)) stores the schema, then the rows, then
-queues column profiling. A document is therefore only `ready` once its rows are stored. Resolve the store with
+queues column profiling and row indexing. A document is therefore only `ready` once its rows are stored. Resolve the store with
 `RepositoryFactory.get_tabular_store()`; another backend registers itself with `register_tabular_store(name)`.
 
 ### Rules every implementation must keep
@@ -98,3 +100,4 @@ From `backend/`:
 ## Story references
 
 - STORY-029 — `ITabularStore`, `PostgresTabularStore`, `RawDocument.tables`.
+- STORY-032 — `ITabularStore.get_rows`.
