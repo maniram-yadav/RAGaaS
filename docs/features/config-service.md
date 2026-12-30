@@ -42,11 +42,11 @@ Mongo" and "value came from `Settings`".
 
 ## Config knobs
 
-`ConfigService.get(section)` resolves the `db`, `storage`, `llm`, `payment`, `vectorstore`, and `safety`
-sections of `system_config`, plus the top-level `config_cache_ttl_seconds` cache TTL. Every key in those
+`ConfigService.get(section)` resolves the `db`, `storage`, `llm`, `payment`, `vectorstore`, `retrieval`, and
+`safety` sections of `system_config`, plus the top-level `config_cache_ttl_seconds` cache TTL. Every key in those
 sections, and the env vars that back their layer-2/3 fallback defaults (`DB_ACTIVE`, `STORAGE_ACTIVE`,
 `LLM_ACTIVE`, `LLM_MODEL`, `LLM_TEMPERATURE`, `LLM_MAX_TOKENS`, `LLM_EMBEDDING_MODEL`, `PAYMENT_ACTIVE`,
-`VECTORSTORE_ACTIVE`, `SAFETY_RATE_LIMIT_RPM`, `SAFETY_MODERATION_ACTIVE`, `CONFIG_CACHE_TTL_SECONDS`),
+`VECTORSTORE_ACTIVE`, `RETRIEVAL_TOP_K`, `SAFETY_RATE_LIMIT_RPM`, `SAFETY_MODERATION_ACTIVE`, `CONFIG_CACHE_TTL_SECONDS`),
 are documented in [docs/reference/configuration.md](../reference/configuration.md), which is the source
 of truth for the full precedence rule and every key's purpose/default. `Settings` also carries the
 purely bootstrap-level vars (`APP_*`, `POSTGRES_*`, `MONGO_URI`/`MONGO_DB`, `REDIS_URL`, `QDRANT_*`,

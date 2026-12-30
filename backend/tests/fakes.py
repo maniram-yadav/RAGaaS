@@ -4,8 +4,16 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import replace
+from datetime import UTC, datetime
 from uuid import UUID
 
+from app.domain.chat import (
+    Conversation,
+    ConversationHistory,
+    ConversationNotFoundError,
+    IConversationRepository,
+    Message,
+)
 from app.domain.ingestion.entities import Document, DocumentStatus
 from app.domain.ingestion.errors import DocumentNotFoundError
 from app.domain.ingestion.repository import IDocumentRepository
@@ -50,6 +58,50 @@ class InMemoryDocumentRepository(IDocumentRepository):
     async def delete(self, document_id: UUID) -> None:
         if self._documents.pop(document_id, None) is None:
             raise DocumentNotFoundError(document_id)
+
+
+class InMemoryConversationRepository(IConversationRepository):
+    """`IConversationRepository` isolating orgs, but not users, as the interface says."""
+
+    def __init__(self) -> None:
+        self.conversations: dict[UUID, Conversation] = {}
+        self.messages: dict[UUID, list[Message]] = {}
+
+    async def create_conversation(self, conversation: Conversation) -> Conversation:
+        self.conversations[conversation.id] = conversation
+        self.messages[conversation.id] = []
+        return conversation
+
+    async def add_message(self, org_id: str, message: Message) -> Message:
+        conversation = self._find(org_id, message.conversation_id)
+        if conversation is None:
+            raise ConversationNotFoundError(message.conversation_id)
+        conversation.updated_at = datetime.now(UTC)
+        self.messages[conversation.id].append(message)
+        return message
+
+    async def get_conversation(
+        self, org_id: str, conversation_id: UUID
+    ) -> ConversationHistory | None:
+        conversation = self._find(org_id, conversation_id)
+        if conversation is None:
+            return None
+        return ConversationHistory(conversation, list(self.messages[conversation_id]))
+
+    async def list_conversations(self, org_id: str, user_id: UUID) -> list[Conversation]:
+        own = [
+            c for c in self.conversations.values() if (c.org_id, c.user_id) == (org_id, user_id)
+        ]
+        return sorted(own, key=lambda c: c.updated_at, reverse=True)
+
+    async def delete_conversation(self, org_id: str, conversation_id: UUID) -> None:
+        if self._find(org_id, conversation_id) is None:
+            raise ConversationNotFoundError(conversation_id)
+        del self.conversations[conversation_id], self.messages[conversation_id]
+
+    def _find(self, org_id: str, conversation_id: UUID) -> Conversation | None:
+        conversation = self.conversations.get(conversation_id)
+        return conversation if conversation and conversation.org_id == org_id else None
 
 
 class FakeEmbeddingProvider(IEmbeddingProvider):

@@ -3,7 +3,7 @@
 from app.domain.generation.chain import GeneratedAnswer, GenerationChainBuilder, GenerationRequest
 from app.domain.generation.citations import Citation
 from app.domain.generation.errors import InvalidMarkdownError, LLMProviderError
-from app.domain.generation.llm import ILLMProvider
+from app.domain.generation.llm import ILLMProvider, LLMResponse
 from app.domain.generation.markdown import MarkdownOutputParser
 
 __all__ = [
@@ -14,5 +14,6 @@ __all__ = [
     "ILLMProvider",
     "InvalidMarkdownError",
     "LLMProviderError",
+    "LLMResponse",
     "MarkdownOutputParser",
 ]

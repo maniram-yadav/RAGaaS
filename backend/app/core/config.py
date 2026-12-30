@@ -79,6 +79,10 @@ def _default_vectorstore_section(settings: Settings) -> dict[str, Any]:
     return {"active": settings.vectorstore_active}
 
 
+def _default_retrieval_section(settings: Settings) -> dict[str, Any]:
+    return {"top_k": settings.retrieval_top_k}
+
+
 def _default_safety_section(settings: Settings) -> dict[str, Any]:
     return {
         "rate_limit": {"requests_per_minute": settings.safety_rate_limit_rpm},
@@ -112,6 +116,7 @@ SECTION_DEFAULT_BUILDERS: dict[str, Callable[[Settings], dict[str, Any]]] = {
     "llm": _default_llm_section,
     "payment": _default_payment_section,
     "vectorstore": _default_vectorstore_section,
+    "retrieval": _default_retrieval_section,
     "safety": _default_safety_section,
     "ingestion": _default_ingestion_section,
 }

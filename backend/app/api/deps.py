@@ -55,6 +55,16 @@ async def get_current_user(
         ) from exc
 
 
+def org_id_for(user: User) -> str:
+    """The tenant scope of `user`'s data.
+
+    There is no organization model yet, so a user without an `org_id` is scoped
+    to their own user id. Every router must use this one rule: chat only finds
+    documents that were stored under the same scope.
+    """
+    return user.org_id or str(user.id)
+
+
 def require_role(
     *roles: Role,
 ) -> Callable[[User], Coroutine[Any, Any, User]]:

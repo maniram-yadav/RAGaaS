@@ -8,9 +8,11 @@ consumer.
 
 ## Interfaces / contracts
 
-- `app.domain.generation.ILLMProvider` — async `generate(prompt, *, temperature=None, max_tokens=None) -> str`.
+- `app.domain.generation.ILLMProvider` — async `generate(prompt, *, temperature=None, max_tokens=None) -> LLMResponse`.
   The two optional parameters override the configured values for that call only. Text generation only;
   embeddings have [their own interface](embeddings-and-vectorstore.md).
+- `app.domain.generation.LLMResponse` — `text` and `tokens_used`, the total of prompt and output tokens the
+  provider reported. It is `None` if none was reported; a provider must never estimate it.
 - `app.domain.generation.LLMProviderError` — raised for missing credentials, a failed request, or a response
   with no text. Its message is safe to log or store: it never holds the prompt, the API key or OpenAI's own
   error text, which can quote part of the key.
@@ -28,7 +30,7 @@ consumer.
 - **No streaming.** The backlog offers it as an alternative; only the plain call is built.
 - A blank response (a refusal, the content filter) is an error. A response cut short by `max_tokens` is
   returned as is, with no signal to the caller.
-- `generate` returns text only, so token usage is not available to callers.
+- The tokens of a call that raises `LLMProviderError` are not reported, even if the vendor bills them.
 - The pinned `langchain-openai` 0.2.1 sends the limit as `max_tokens`. OpenAI's reasoning models (such as the
   o-series) expect `max_completion_tokens` instead, so they are not supported as `llm.model` yet.
 
@@ -62,3 +64,4 @@ pytest tests/unit/core/test_llm_provider_factory.py tests/unit/domain/generation
 ## Story references
 
 - STORY-019 — `ILLMProvider`, `OpenAIProvider`, `LLMProviderFactory`.
+- STORY-023 — `LLMResponse`; `generate` returned a plain `str` before.

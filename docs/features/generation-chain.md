@@ -3,8 +3,8 @@
 ## Overview
 
 Answers a question from retrieved chunks: retrieve → prompt → LLM → parse Markdown → cite sources, assembled
-as a LangChain (LCEL) chain. This implements plan §4.4 for text documents. Nothing in the app calls it yet; the
-chat endpoint (STORY-023) is the first planned consumer.
+as a LangChain (LCEL) chain. This implements plan §4.4 for text documents. The
+[chat endpoint](chat-endpoint.md) uses it.
 
 ## Interfaces / contracts
 
@@ -14,8 +14,8 @@ All are exported from `app.domain.generation`.
   [`ILLMProvider`](llm-providers.md). `.with_citations()` adds the citation step, `.with_prompt(template)`
   replaces the prompt (it must take `context` and `question`), `.build()` returns the chain.
 - `GenerationRequest` — chain input: `question`, `filters` and `top_k`.
-- `GeneratedAnswer` — chain output: `markdown`, `sources` (every chunk the model was given) and `citations`
-  (the ones the answer cites).
+- `GeneratedAnswer` — chain output: `markdown`, `sources` (every chunk the model was given), `citations`
+  (the ones the answer cites) and `tokens_used` (as reported by the LLM provider, or `None`).
 - `Citation` — `number`, the `n` of the answer's `[n]` markers, and its `chunk`.
 - `MarkdownOutputParser` — repairs the model's Markdown. Raises `InvalidMarkdownError` if there is no content.
 
@@ -45,8 +45,8 @@ answer = await chain.ainvoke(GenerationRequest(question, ChunkFilter(org_id=user
 
 ## Config knobs
 
-None of its own. The LLM provider it is given has [its own](llm-providers.md#config-knobs). `top_k` has no
-default and no config key; the caller must supply it.
+None of its own. The LLM provider it is given has [its own](llm-providers.md#config-knobs). The caller
+supplies `top_k`; the chat endpoint takes it from `system_config.retrieval.top_k`.
 
 See [docs/reference/configuration.md](../reference/configuration.md) for the full precedence rule.
 
@@ -67,3 +67,4 @@ pytest tests/unit/domain/generation -q
 ## Story references
 
 - STORY-021 — `GenerationChainBuilder`, `MarkdownOutputParser`, citations.
+- STORY-023 — `GeneratedAnswer.tokens_used`.

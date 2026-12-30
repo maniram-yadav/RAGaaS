@@ -8,6 +8,19 @@ via `app.core.llm_provider_factory.LLMProviderFactory`.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True, slots=True)
+class LLMResponse:
+    """The generated text and what it cost.
+
+    `tokens_used` is the total (prompt and output) the provider reported for
+    the call. It is `None` if the provider reported nothing, never an estimate.
+    """
+
+    text: str
+    tokens_used: int | None = None
 
 
 class ILLMProvider(ABC):
@@ -24,8 +37,8 @@ class ILLMProvider(ABC):
         *,
         temperature: float | None = None,
         max_tokens: int | None = None,
-    ) -> str:
-        """Return the model's text response to `prompt`, never blank.
+    ) -> LLMResponse:
+        """Return the model's response to `prompt`; its text is never blank.
 
         Args:
             prompt: The complete prompt.

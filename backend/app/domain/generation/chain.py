@@ -10,7 +10,7 @@ from langchain_core.prompts import PromptTemplate
 from langchain_core.runnables import Runnable, RunnableLambda, RunnablePassthrough
 
 from app.domain.generation.citations import Citation, cite_sources
-from app.domain.generation.llm import ILLMProvider
+from app.domain.generation.llm import ILLMProvider, LLMResponse
 from app.domain.generation.markdown import MarkdownOutputParser
 from app.domain.generation.prompts import ANSWER_PROMPT, format_context
 from app.domain.processing import ChunkFilter
@@ -36,11 +36,13 @@ class GeneratedAnswer:
 
     `sources` are all chunks the model was given. `citations` are those the
     answer refers to; empty if it cites none or the chain has no citation step.
+    `tokens_used` is what the LLM call reported, see `LLMResponse`.
     """
 
     markdown: str
     sources: tuple[RetrievedChunk, ...]
     citations: tuple[Citation, ...] = ()
+    tokens_used: int | None = None
 
 
 class GenerationChainBuilder:
@@ -86,18 +88,20 @@ class GenerationChainBuilder:
             sources = await retriever.retrieve(request.question, request.top_k, request.filters)
             return {"question": request.question, "sources": tuple(sources)}
 
-        async def generate(prompt: PromptValue) -> str:
+        async def generate(prompt: PromptValue) -> LLMResponse:
             return await llm_provider.generate(prompt.to_string())
 
         # Annotated because mypy can't infer an async function's types here.
         retrieval: Runnable[GenerationRequest, dict[str, Any]] = RunnableLambda(retrieve)
-        generation: Runnable[PromptValue, str] = RunnableLambda(generate)
-        answer = (
-            RunnableLambda(_prompt_variables) | self._prompt | generation | MarkdownOutputParser()
-        )
+        generation: Runnable[PromptValue, LLMResponse] = RunnableLambda(generate)
         return (
             retrieval
-            | RunnablePassthrough.assign(markdown=answer)
+            | RunnablePassthrough.assign(
+                response=RunnableLambda(_prompt_variables) | self._prompt | generation
+            )
+            | RunnablePassthrough.assign(
+                markdown=RunnableLambda(_response_text) | MarkdownOutputParser()
+            )
             | RunnableLambda(_cited_answer if self._cite_sources else _plain_answer)
         )
 
@@ -106,10 +110,17 @@ def _prompt_variables(state: dict[str, Any]) -> dict[str, str]:
     return {"question": state["question"], "context": format_context(state["sources"])}
 
 
+def _response_text(state: dict[str, Any]) -> str:
+    response: LLMResponse = state["response"]
+    return response.text
+
+
 def _plain_answer(state: dict[str, Any]) -> GeneratedAnswer:
-    return GeneratedAnswer(state["markdown"], state["sources"])
+    return GeneratedAnswer(
+        state["markdown"], state["sources"], tokens_used=state["response"].tokens_used
+    )
 
 
 def _cited_answer(state: dict[str, Any]) -> GeneratedAnswer:
     markdown, citations = cite_sources(state["markdown"], state["sources"])
-    return GeneratedAnswer(markdown, state["sources"], citations)
+    return GeneratedAnswer(markdown, state["sources"], citations, state["response"].tokens_used)

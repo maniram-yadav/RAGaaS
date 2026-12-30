@@ -16,6 +16,7 @@ from app.domain.generation import (
     ILLMProvider,
     InvalidMarkdownError,
     LLMProviderError,
+    LLMResponse,
 )
 from app.domain.processing import ChunkFilter, VectorStoreError
 from app.domain.retrieval import IRetriever, RetrievedChunk
@@ -35,7 +36,7 @@ def retriever() -> AsyncMock:
 @pytest.fixture
 def llm() -> AsyncMock:
     mock = AsyncMock(spec=ILLMProvider)
-    mock.generate.return_value = "##Growth\nRevenue grew 12% [1]."
+    mock.generate.return_value = LLMResponse("##Growth\nRevenue grew 12% [1].", tokens_used=321)
     return mock
 
 
@@ -95,6 +96,17 @@ async def test_citation_step_is_optional(builder: GenerationChainBuilder) -> Non
     assert answer.sources == (REPORT, NOTES)
 
 
+async def test_token_usage_is_passed_through(
+    builder: GenerationChainBuilder, llm: AsyncMock
+) -> None:
+    assert (await builder.build().ainvoke(REQUEST)).tokens_used == 321
+    builder.with_citations()
+    assert (await builder.build().ainvoke(REQUEST)).tokens_used == 321
+
+    llm.generate.return_value = LLMResponse("Answer [1].")
+    assert (await builder.build().ainvoke(REQUEST)).tokens_used is None
+
+
 async def test_without_sources_a_made_up_citation_is_removed(
     builder: GenerationChainBuilder, retriever: AsyncMock, llm: AsyncMock
 ) -> None:
@@ -124,7 +136,7 @@ async def test_errors_reach_the_caller_unchanged(
 ) -> None:
     chain = builder.build()
 
-    llm.generate.return_value = "```markdown\n```"
+    llm.generate.return_value = LLMResponse("```markdown\n```", tokens_used=5)
     with pytest.raises(InvalidMarkdownError):
         await chain.ainvoke(REQUEST)
 

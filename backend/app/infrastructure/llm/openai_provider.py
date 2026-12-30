@@ -9,14 +9,14 @@ from typing import Any
 
 import httpx
 import openai
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import AIMessage, BaseMessage
 from langchain_openai import ChatOpenAI
 from pydantic import SecretStr
 
 from app.core.llm_provider_factory import register_llm_provider
 from app.core.settings import get_settings
 from app.domain.generation.errors import LLMProviderError
-from app.domain.generation.llm import ILLMProvider
+from app.domain.generation.llm import ILLMProvider, LLMResponse
 
 
 class OpenAIProvider(ILLMProvider):
@@ -64,7 +64,7 @@ class OpenAIProvider(ILLMProvider):
         *,
         temperature: float | None = None,
         max_tokens: int | None = None,
-    ) -> str:
+    ) -> LLMResponse:
         overrides: dict[str, Any] = {}
         if temperature is not None:
             overrides["temperature"] = temperature
@@ -77,7 +77,8 @@ class OpenAIProvider(ILLMProvider):
             # E.g. a refusal, the content filter, or a limit hit before any output.
             finish_reason = message.response_metadata.get("finish_reason")
             raise LLMProviderError(f"OpenAI returned no text (finish_reason={finish_reason})")
-        return text
+        usage = message.usage_metadata if isinstance(message, AIMessage) else None
+        return LLMResponse(text, usage["total_tokens"] if usage else None)
 
     async def _invoke(self, prompt: str, overrides: dict[str, Any]) -> BaseMessage:
         """Call the model, converting SDK errors to `LLMProviderError`.

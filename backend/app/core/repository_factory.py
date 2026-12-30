@@ -19,6 +19,7 @@ from functools import lru_cache
 from importlib import import_module
 
 from app.core.config import ConfigService, get_config_service
+from app.domain.chat.repository import IConversationRepository
 from app.domain.ingestion.repository import IDocumentRepository
 from app.domain.users.repository import IUserRepository
 
@@ -86,10 +87,36 @@ _DOCUMENT_REPOSITORY_MODULES: tuple[str, ...] = (
 )
 
 
+ConversationRepositoryBuilder = Callable[[], IConversationRepository]
+
+#: backend name (matches `system_config.db.active`) -> zero-arg builder.
+CONVERSATION_REPOSITORY_REGISTRY: dict[str, ConversationRepositoryBuilder] = {}
+
+
+def register_conversation_repository(
+    backend: str,
+) -> Callable[[ConversationRepositoryBuilder], ConversationRepositoryBuilder]:
+    """Decorator registering a builder as the `IConversationRepository` factory for `backend`."""
+
+    def _decorator(builder: ConversationRepositoryBuilder) -> ConversationRepositoryBuilder:
+        CONVERSATION_REPOSITORY_REGISTRY[backend] = builder
+        return builder
+
+    return _decorator
+
+
+#: Modules that self-register an `IConversationRepository` builder when imported.
+_CONVERSATION_REPOSITORY_MODULES: tuple[str, ...] = (
+    "app.infrastructure.db.postgres.conversation_repository",
+)
+
+
 def _ensure_registered() -> None:
     for module_name in _USER_REPOSITORY_MODULES:
         import_module(module_name)
     for module_name in _DOCUMENT_REPOSITORY_MODULES:
+        import_module(module_name)
+    for module_name in _CONVERSATION_REPOSITORY_MODULES:
         import_module(module_name)
 
 
@@ -132,6 +159,24 @@ class RepositoryFactory:
             known = sorted(DOCUMENT_REPOSITORY_REGISTRY)
             raise ValueError(
                 f"No document repository registered for db backend {active!r}. "
+                f"Known backends: {known}"
+            ) from exc
+        return builder()
+
+    async def get_conversation_repository(self) -> IConversationRepository:
+        """Return an `IConversationRepository` for `system_config.db.active`.
+
+        Raises:
+            ValueError: if no repository is registered for the active backend.
+        """
+        db_section = await self._config_service.get("db")
+        active = db_section.get("active", "postgres")
+        try:
+            builder = CONVERSATION_REPOSITORY_REGISTRY[active]
+        except KeyError as exc:
+            known = sorted(CONVERSATION_REPOSITORY_REGISTRY)
+            raise ValueError(
+                f"No conversation repository registered for db backend {active!r}. "
                 f"Known backends: {known}"
             ) from exc
         return builder()

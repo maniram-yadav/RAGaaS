@@ -31,7 +31,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
 
-from app.api.deps import get_current_user
+from app.api.deps import get_current_user, org_id_for
 from app.core.config import ConfigService, get_config_service
 from app.core.repository_factory import RepositoryFactory, get_repository_factory
 from app.core.storage_factory import StorageFactory, get_storage_factory
@@ -85,11 +85,6 @@ class DocumentResponse(BaseModel):
             uploaded_by=document.uploaded_by,
             created_at=document.created_at,
         )
-
-
-def _org_id_for(user: User) -> str:
-    """The tenant scope for `user`'s documents (see module docstring)."""
-    return user.org_id or str(user.id)
 
 
 async def get_document_repository(
@@ -179,7 +174,7 @@ async def upload_document(
     storage_uri = await storage_service.save(filename, content)
 
     document = Document(
-        org_id=_org_id_for(current_user),
+        org_id=org_id_for(current_user),
         filename=filename,
         file_type=extension,
         storage_uri=storage_uri,
@@ -205,7 +200,7 @@ async def list_documents(
     document_repository: IDocumentRepository = Depends(get_document_repository),
 ) -> list[DocumentResponse]:
     """List every document belonging to the caller's org."""
-    documents = await document_repository.list_by_org(_org_id_for(current_user))
+    documents = await document_repository.list_by_org(org_id_for(current_user))
     return [DocumentResponse.from_domain(document) for document in documents]
 
 
@@ -217,7 +212,7 @@ async def get_document(
 ) -> DocumentResponse:
     """Fetch one document, 404ing (never leaking existence) for another org's document."""
     document = await document_repository.get_by_id(document_id)
-    if document is None or document.org_id != _org_id_for(current_user):
+    if document is None or document.org_id != org_id_for(current_user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
     return DocumentResponse.from_domain(document)
 
@@ -234,7 +229,7 @@ async def delete_document(
     404s (never leaking existence) for another org's document.
     """
     document = await document_repository.get_by_id(document_id)
-    if document is None or document.org_id != _org_id_for(current_user):
+    if document is None or document.org_id != org_id_for(current_user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found")
 
     try:

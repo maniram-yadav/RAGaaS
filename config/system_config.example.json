@@ -45,6 +45,10 @@
     "_active_options": ["qdrant"]
   },
 
+  "retrieval": {
+    "top_k": 5
+  },
+
   "safety": {
     "rate_limit": {
       "requests_per_minute": 60

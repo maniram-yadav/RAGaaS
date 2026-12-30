@@ -16,7 +16,7 @@ import pytest
 from pydantic import SecretStr
 
 from app.domain.generation.errors import LLMProviderError
-from app.domain.generation.llm import ILLMProvider
+from app.domain.generation.llm import ILLMProvider, LLMResponse
 from app.infrastructure.llm.openai_provider import OpenAIProvider
 
 API_KEY = "sk-test-very-secret"
@@ -25,10 +25,16 @@ API_KEY = "sk-test-very-secret"
 class FakeOpenAI:
     """Records requests and answers each with a fixed chat completion."""
 
-    def __init__(self, content: str | None = "# Answer", finish_reason: str = "stop") -> None:
+    def __init__(
+        self,
+        content: str | None = "# Answer",
+        finish_reason: str = "stop",
+        usage: dict[str, int] | None = None,
+    ) -> None:
         self.requests: list[httpx.Request] = []
         self._content = content
         self._finish_reason = finish_reason
+        self._usage = usage
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -45,7 +51,7 @@ class FakeOpenAI:
                 "created": 0,
                 "model": "gpt-test",
                 "choices": [choice],
-                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+                **({"usage": self._usage} if self._usage else {}),
             },
         )
 
@@ -72,7 +78,9 @@ def test_implements_the_interface() -> None:
 async def test_generate_sends_the_prompt_with_configured_params_and_returns_the_text() -> None:
     api = FakeOpenAI(content="# Title\n\n- item\n")
 
-    assert await _provider(api).generate("What is RAG?") == "# Title\n\n- item\n"
+    response = await _provider(api).generate("What is RAG?")
+
+    assert response.text == "# Title\n\n- item\n"
 
     body = api.body()
     assert body["messages"] == [{"role": "user", "content": "What is RAG?"}]
@@ -81,6 +89,22 @@ async def test_generate_sends_the_prompt_with_configured_params_and_returns_the_
     assert body["max_tokens"] == 256
     assert api.requests[0].url.path == "/v1/chat/completions"
     assert api.requests[0].headers["authorization"] == f"Bearer {API_KEY}"
+
+
+@pytest.mark.asyncio
+async def test_reports_the_total_tokens_openai_counted() -> None:
+    usage = {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
+
+    response = await _provider(FakeOpenAI("Hi", usage=usage)).generate("hello")
+
+    assert response == LLMResponse("Hi", tokens_used=150)
+
+
+@pytest.mark.asyncio
+async def test_missing_usage_is_unknown_rather_than_zero() -> None:
+    response = await _provider(FakeOpenAI("Hi", usage=None)).generate("hello")
+
+    assert response.tokens_used is None
 
 
 @pytest.mark.asyncio
@@ -111,7 +135,7 @@ async def test_overriding_one_param_keeps_the_other_and_does_not_persist() -> No
 async def test_response_cut_short_by_the_token_limit_is_returned() -> None:
     api = FakeOpenAI(content="Partial", finish_reason="length")
 
-    assert await _provider(api).generate("hello") == "Partial"
+    assert (await _provider(api).generate("hello")).text == "Partial"
 
 
 @pytest.mark.asyncio

@@ -1,7 +1,6 @@
 """`PostgresConversationRepository` — the first `IConversationRepository`.
 
-Not registered with `RepositoryFactory` yet: like STORY-009's document
-repository, that is left to its first consumer (the chat endpoint, STORY-023).
+Self-registers under `"postgres"` in `app.core.repository_factory`.
 """
 
 from __future__ import annotations
@@ -11,10 +10,12 @@ from uuid import UUID
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.core.repository_factory import register_conversation_repository
 from app.domain.chat.entities import Conversation, ConversationHistory, Message, MessageRole
 from app.domain.chat.errors import ConversationNotFoundError
 from app.domain.chat.repository import IConversationRepository
 from app.infrastructure.db.postgres.models import ConversationModel, MessageModel
+from app.infrastructure.db.postgres.session import get_postgres_sessionmaker
 
 
 def _to_conversation(row: ConversationModel) -> Conversation:
@@ -136,3 +137,9 @@ class PostgresConversationRepository(IConversationRepository):
             if deleted is None:
                 raise ConversationNotFoundError(conversation_id)
             await session.commit()
+
+
+@register_conversation_repository("postgres")
+def _build_postgres_conversation_repository() -> IConversationRepository:
+    """Registry builder used by `RepositoryFactory.get_conversation_repository()`."""
+    return PostgresConversationRepository(get_postgres_sessionmaker())

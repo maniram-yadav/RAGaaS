@@ -5,8 +5,7 @@
 Stores chat history: conversations and the messages in them, including each answer's sources, intent,
 latency and token usage. Implements the persistence half of plan §4.5 and the `Conversation`/`Message`
 models of §6, following the repository pattern of
-[document-model-repository.md](document-model-repository.md). Nothing uses it yet; the chat endpoint
-(STORY-023) is its first consumer.
+[document-model-repository.md](document-model-repository.md). The [chat endpoint](chat-endpoint.md) uses it.
 
 ## Interfaces / contracts
 
@@ -32,14 +31,17 @@ Rules every implementation must keep:
 
 - **Tenant isolation:** another org's conversation behaves exactly like a missing one.
 - **Not isolated by user:** apart from `list_conversations`, methods check the org only. A caller that
-  must keep a conversation private to its owner has to compare `Conversation.user_id` itself.
+  must keep a conversation private to its owner has to compare `Conversation.user_id` itself, as
+  `ConversationService` does.
 - **The store assigns timestamps.** Those set on an entity passed in are ignored, so that messages
   written by different servers are ordered by one clock.
 
 In `app.infrastructure.db.postgres`: `PostgresConversationRepository`, `ConversationModel`,
 `MessageModel`, and Alembic migration `0004_create_conversations_and_messages` (after `0003`).
 `messages.conversation_id` cascades on delete. `conversations.user_id` does not, so a user who has
-conversations can't be deleted. The repository is not registered with `RepositoryFactory` yet.
+conversations can't be deleted. It is resolved with
+`RepositoryFactory.get_conversation_repository()`; another backend registers itself with
+`register_conversation_repository(name)`.
 
 ## Config knobs
 
@@ -59,4 +61,5 @@ From `backend/`:
 
 ## Story references
 
-- STORY-022 — everything above.
+- STORY-022 — everything above, except:
+- STORY-023 — registration with `RepositoryFactory`.

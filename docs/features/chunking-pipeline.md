@@ -49,7 +49,8 @@ described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
   reprocessed.
 - Documents marked `ready` before STORY-018 have no vectors and must be reprocessed.
 - **Deleting a document does not delete its vectors yet.** Neither `DELETE /api/documents/{id}` nor a deletion
-  during processing removes them, so they stay in the vector store.
+  during processing removes them, so they stay in the vector store and
+  [chat answers](chat-endpoint.md) can still quote the document.
 - `.xlsx`/`.csv` uploads are accepted but end up `failed`: they have no loader until STORY-026. That story
   must also give them their own pipeline, or they would be treated as plain text.
 - A document with no extractable text (e.g. a scanned PDF) becomes `ready` with zero chunks and a

@@ -3,8 +3,8 @@
 ## Overview
 
 Finds the stored chunks most relevant to a question, behind one swappable interface. This implements the
-semantic part of plan §4.3. The [generation chain](generation-chain.md) uses it; no endpoint does until
-the chat endpoint (STORY-023). Hybrid search and re-ranking are not built.
+semantic part of plan §4.3. The [generation chain](generation-chain.md) of the
+[chat endpoint](chat-endpoint.md) uses it. Hybrid search and re-ranking are not built.
 
 ## Interfaces / contracts
 
@@ -28,7 +28,8 @@ the chat endpoint (STORY-023). Hybrid search and re-ranking are not built.
 - There is no retriever factory yet; callers build `SemanticRetriever` from the embedding and vector store
   factories.
 - **Chunks of deleted documents are still found**, because deleting a document does not delete its vectors yet
-  (see [chunking pipeline](chunking-pipeline.md)). Fix this before exposing retrieval to users.
+  (see [chunking pipeline](chunking-pipeline.md)). The chat endpoint exposes this to users: answers can still
+  quote a deleted document.
 
 ## Config knobs
 

@@ -99,6 +99,8 @@ class Settings(BaseSettings):
 
     vectorstore_active: str = "qdrant"
 
+    retrieval_top_k: int = 5
+
     safety_rate_limit_rpm: int = 60
     safety_moderation_active: str = "openai"
 

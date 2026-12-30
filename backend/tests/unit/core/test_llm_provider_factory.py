@@ -19,15 +19,15 @@ from app.core.llm_provider_factory import (
 )
 from app.core.settings import Settings
 from app.domain.generation.errors import LLMProviderError
-from app.domain.generation.llm import ILLMProvider
+from app.domain.generation.llm import ILLMProvider, LLMResponse
 from app.infrastructure.llm.openai_provider import OpenAIProvider
 
 
 class _FakeProvider(ILLMProvider):
     async def generate(
         self, prompt: str, *, temperature: float | None = None, max_tokens: int | None = None
-    ) -> str:
-        return prompt
+    ) -> LLMResponse:
+        return LLMResponse(prompt)
 
 
 class _FakeCollection:
@@ -112,7 +112,7 @@ async def test_get_returns_openai_provider_using_the_configured_params(
 
     assert isinstance(provider, OpenAIProvider)
     assert provider.model == "model-from-mongo"
-    assert await provider.generate("hello") == "ok"
+    assert (await provider.generate("hello")).text == "ok"
     [body] = sent
     assert (body["model"], body["temperature"], body["max_tokens"]) == (
         "model-from-mongo",
