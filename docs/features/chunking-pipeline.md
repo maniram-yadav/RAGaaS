@@ -22,7 +22,8 @@ described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
   Both collaborators are constructor arguments; the worker resolves them through their factories.
 - `TabularProcessingPipeline` (STORY-026) — for `.xlsx`/`.csv`. `transform()` returns the loader's
   [schema](document-loaders.md#the-tabular-schema); `load()` stores it as `Document.schema_json` through
-  `IDocumentRepository.update_schema`. It needs no embedding provider or vector store.
+  `IDocumentRepository.update_schema`, then queues [column profiling](tabular-column-profiling.md). It needs no
+  embedding provider or vector store.
 - `app.workers.ingestion_tasks._PIPELINE_BUILDERS` — file types that don't use the text pipeline. Another pipeline
   is one new entry.
 - `DocumentChunk` — `document_id`, `org_id`, `index`, `content`, `source`, `page` (PDF only), and a

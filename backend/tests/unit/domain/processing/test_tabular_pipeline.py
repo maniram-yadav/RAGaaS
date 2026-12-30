@@ -14,10 +14,14 @@ from app.domain.storage.service import IStorageService
 from tests.fakes import InMemoryDocumentRepository
 
 
-def _pipeline(content: bytes, repository: InMemoryDocumentRepository) -> TabularProcessingPipeline:
+def _pipeline(
+    content: bytes,
+    repository: InMemoryDocumentRepository,
+    queue_profiling: AsyncMock | None = None,
+) -> TabularProcessingPipeline:
     storage = AsyncMock(spec=IStorageService)
     storage.read.return_value = content
-    return TabularProcessingPipeline(storage, repository)
+    return TabularProcessingPipeline(storage, repository, queue_profiling or AsyncMock())
 
 
 def _document(filename: str = "a.csv", file_type: str = ".csv") -> Document:
@@ -43,9 +47,28 @@ async def test_run_stores_the_schema_and_a_rerun_replaces_it() -> None:
     assert [c["name"] for c in schema["tables"][0]["columns"]] == ["new"]
 
 
-async def test_a_deleted_document_is_reported() -> None:
+async def test_profiling_is_queued_once_the_schema_is_stored() -> None:
+    repository = InMemoryDocumentRepository()
+    document = await repository.create(_document())
+    queued = []
+
+    async def _queue(queued_document: Document) -> None:
+        stored = await repository.get_by_id(queued_document.id)
+        assert stored is not None
+        queued.append((stored.id, stored.schema_json))
+
+    schema = await _pipeline(b"a\n1\n", repository, AsyncMock(side_effect=_queue)).run(document)
+
+    assert queued == [(document.id, schema)]
+
+
+async def test_a_deleted_document_is_reported_and_not_profiled() -> None:
+    queue_profiling = AsyncMock()
+
     with pytest.raises(DocumentNotFoundError):
-        await _pipeline(b"a\n1\n", InMemoryDocumentRepository()).run(_document())
+        await _pipeline(b"a\n1\n", InMemoryDocumentRepository(), queue_profiling).run(_document())
+
+    queue_profiling.assert_not_awaited()
 
 
 async def test_a_loader_without_a_schema_is_refused() -> None:

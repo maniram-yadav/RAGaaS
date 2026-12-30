@@ -71,6 +71,13 @@ def dead_letters(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
     return client.rpush
 
 
+@pytest.fixture
+def queued_profilings(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+    delay = MagicMock()
+    monkeypatch.setattr(ingestion_tasks.profile_columns, "delay", delay)
+    return delay
+
+
 @pytest.fixture(autouse=True)
 def _wiring(
     monkeypatch: pytest.MonkeyPatch,
@@ -79,6 +86,7 @@ def _wiring(
     embedding_provider: AsyncMock,
     vector_store: InMemoryVectorStore,
     dead_letters: MagicMock,
+    queued_profilings: MagicMock,
 ) -> None:
     _use_config(monkeypatch, None)
     monkeypatch.setattr(
@@ -144,6 +152,7 @@ def test_document_goes_from_uploaded_through_processing_to_ready(
     repository: InMemoryDocumentRepository,
     storage: AsyncMock,
     vector_store: InMemoryVectorStore,
+    queued_profilings: MagicMock,
     filename: str,
 ) -> None:
     storage.read.return_value = (FIXTURES_DIR / filename).read_bytes()
@@ -153,6 +162,7 @@ def test_document_goes_from_uploaded_through_processing_to_ready(
 
     assert repository.status_history[document.id] == [UPLOADED, PROCESSING, READY]
     assert vector_store.chunks_of(document.id)
+    queued_profilings.assert_not_called()
 
 
 @pytest.mark.parametrize("filename", ["sample.csv", "sample.xlsx"])
@@ -161,6 +171,7 @@ def test_a_spreadsheet_becomes_ready_with_its_schema_and_no_vectors(
     repository: InMemoryDocumentRepository,
     storage: AsyncMock,
     vector_store: InMemoryVectorStore,
+    queued_profilings: MagicMock,
     filename: str,
 ) -> None:
     # Extracting a schema must not need a configured embedding provider.
@@ -182,10 +193,27 @@ def test_a_spreadsheet_becomes_ready_with_its_schema_and_no_vectors(
     assert loaded.schema["tables"]
     assert _reload(repository, document).schema_json == loaded.schema
     assert vector_store.stored == {}
+    queued_profilings.assert_called_once_with(str(document.id))
+
+
+def test_a_spreadsheet_is_not_ready_until_its_profiling_is_queued(
+    repository: InMemoryDocumentRepository, storage: AsyncMock, queued_profilings: MagicMock
+) -> None:
+    storage.read.return_value = b"a,b\n1,2\n"
+    queued_profilings.side_effect = [ConnectionError("broker down"), None]
+    document = _create(repository, "a.csv")
+
+    _run(document)
+
+    assert repository.status_history[document.id] == [UPLOADED, PROCESSING, PROCESSING, READY]
+    assert queued_profilings.call_count == 2
 
 
 def test_a_spreadsheet_deleted_while_processing_is_not_failed(
-    repository: InMemoryDocumentRepository, storage: AsyncMock, dead_letters: MagicMock
+    repository: InMemoryDocumentRepository,
+    storage: AsyncMock,
+    dead_letters: MagicMock,
+    queued_profilings: MagicMock,
 ) -> None:
     document = _create(repository, "a.csv")
 
@@ -200,6 +228,7 @@ def test_a_spreadsheet_deleted_while_processing_is_not_failed(
     stored = _reload(repository, document)
     assert (stored.status, stored.schema_json) == (DocumentStatus.DELETING, None)
     dead_letters.assert_not_called()
+    queued_profilings.assert_not_called()
 
 
 def test_a_transient_failure_is_retried_until_ready(

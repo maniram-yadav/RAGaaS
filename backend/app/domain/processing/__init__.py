@@ -6,6 +6,7 @@ from app.domain.processing.embedding import IEmbeddingProvider, Vector
 from app.domain.processing.errors import (
     EmbeddingProviderError,
     InvalidChunkingConfigError,
+    InvalidColumnDescriptionsError,
     VectorDimensionMismatchError,
     VectorStoreError,
 )
@@ -25,6 +26,7 @@ __all__ = [
     "ITabularProfileRepository",
     "IVectorStore",
     "InvalidChunkingConfigError",
+    "InvalidColumnDescriptionsError",
     "ScoredChunk",
     "TabularColumnProfile",
     "TabularProcessingPipeline",

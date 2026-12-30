@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import AsyncGenerator
+import re
+from collections.abc import AsyncGenerator, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -26,8 +27,10 @@ from app.domain.processing import (
     ChunkFilter,
     DocumentChunk,
     IEmbeddingProvider,
+    ITabularProfileRepository,
     IVectorStore,
     ScoredChunk,
+    TabularColumnProfile,
     Vector,
 )
 
@@ -80,6 +83,36 @@ class InMemoryDocumentRepository(IDocumentRepository):
     async def delete(self, document_id: UUID) -> None:
         if self._documents.pop(document_id, None) is None:
             raise DocumentNotFoundError(document_id)
+
+
+class InMemoryTabularProfileRepository(ITabularProfileRepository):
+    """`ITabularProfileRepository` checking documents against `documents`."""
+
+    def __init__(self, documents: IDocumentRepository) -> None:
+        self._documents = documents
+        self._profiles: dict[UUID, list[TabularColumnProfile]] = {}
+
+    async def bulk_create(
+        self, document_id: UUID, org_id: str, profiles: Sequence[TabularColumnProfile]
+    ) -> None:
+        if any(profile.document_id != document_id for profile in profiles):
+            raise ValueError(f"Every profile must belong to document {document_id}")
+        document = await self._documents.get_by_id(document_id)
+        if (
+            document is None
+            or document.org_id != org_id
+            or document.status is DocumentStatus.DELETING
+        ):
+            raise DocumentNotFoundError(document_id)
+        self._profiles[document_id] = list(profiles)
+
+    async def get_by_document(
+        self, document_id: UUID, org_id: str
+    ) -> list[TabularColumnProfile]:
+        document = await self._documents.get_by_id(document_id)
+        if document is None or document.org_id != org_id:
+            return []
+        return list(self._profiles.get(document_id, []))
 
 
 class InMemoryConversationRepository(IConversationRepository):
@@ -172,6 +205,30 @@ class InMemoryVectorStore(IVectorStore):
             for chunk, _ in self.stored.values()
             if chunk.org_id == org_id
         }
+
+
+class ColumnDescribingLLM(ILLMProvider):
+    """Answers a column profiling prompt with `<column name> in <table name>` per column.
+
+    It only knows what the prompt says, so a wrong prompt gives wrong descriptions.
+    """
+
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+        self.max_tokens: list[int | None] = []
+
+    async def generate(
+        self, prompt: str, *, temperature: float | None = None, max_tokens: int | None = None
+    ) -> LLMResponse:
+        self.prompts.append(prompt)
+        self.max_tokens.append(max_tokens)
+        (table,) = re.findall(r"^Table: (.+)$", prompt, re.MULTILINE)
+        columns = re.findall(r"^(\d+)\. (\{.+\})$", prompt, re.MULTILINE)
+        return LLMResponse(
+            json.dumps(
+                {number: f"{json.loads(line)['name']} in {table}" for number, line in columns}
+            )
+        )
 
 
 class StreamingLLM(ILLMProvider):

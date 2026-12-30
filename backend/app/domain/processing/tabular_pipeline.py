@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.domain.ingestion.entities import Document
@@ -22,10 +23,22 @@ class TabularProcessingPipeline(BaseProcessingPipeline[dict[str, Any]]):
     """
 
     def __init__(
-        self, storage_service: IStorageService, document_repository: IDocumentRepository
+        self,
+        storage_service: IStorageService,
+        document_repository: IDocumentRepository,
+        queue_profiling: Callable[[Document], Awaitable[None]],
     ) -> None:
+        """Create the pipeline.
+
+        Args:
+            storage_service: Where the uploaded file is read from.
+            document_repository: Where the schema is stored.
+            queue_profiling: Starts the separate background step that describes
+                the columns. Awaited once the schema it reads is stored.
+        """
         super().__init__(storage_service)
         self._document_repository = document_repository
+        self._queue_profiling = queue_profiling
 
     def transform(self, document: Document, raw_document: RawDocument) -> dict[str, Any]:
         """Return the schema the loader extracted."""
@@ -34,7 +47,7 @@ class TabularProcessingPipeline(BaseProcessingPipeline[dict[str, Any]]):
         return raw_document.schema
 
     async def load(self, document: Document, transformed: dict[str, Any]) -> None:
-        """Store the schema, replacing that of an earlier run.
+        """Store the schema, replacing that of an earlier run, and queue its profiling.
 
         Raises:
             app.domain.ingestion.errors.DocumentNotFoundError: if the document
@@ -44,3 +57,4 @@ class TabularProcessingPipeline(BaseProcessingPipeline[dict[str, Any]]):
         logger.info(
             "Document %s: stored the schema of %d tables", document.id, len(transformed["tables"])
         )
+        await self._queue_profiling(document)

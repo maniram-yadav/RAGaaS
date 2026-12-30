@@ -41,6 +41,7 @@ from app.domain.processing import (
 )
 from app.workers.async_bridge import run_async
 from app.workers.celery_app import RETRY_KWARGS, DeadLetterTask, celery_app
+from app.workers.tabular_tasks import profile_columns
 
 logger = logging.getLogger(__name__)
 
@@ -67,10 +68,15 @@ async def _build_pipeline() -> TextProcessingPipeline:
     )
 
 
+async def _queue_profiling(document: Document) -> None:
+    await asyncio.to_thread(profile_columns.delay, str(document.id))
+
+
 async def _build_tabular_pipeline() -> TabularProcessingPipeline:
     return TabularProcessingPipeline(
         storage_service=await get_storage_factory().get_storage_service(),
         document_repository=await get_repository_factory().get_document_repository(),
+        queue_profiling=_queue_profiling,
     )
 
 

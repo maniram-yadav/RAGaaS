@@ -1,7 +1,7 @@
 """Integration test for upload -> background processing over the real
 infrastructure: Redis as the Celery broker, Postgres for the metadata, Qdrant
 for the vectors, local disk for the bytes, and an embedded worker running
-`process_document`. Only the embedding provider is a fake (no live API calls).
+`process_document`. Only the embedding provider and the LLM are fakes (no live API calls).
 
 The API side uses an engine bound to the test's event loop, while the worker
 resolves its own through the real `RepositoryFactory` singleton path on the
@@ -25,6 +25,7 @@ from celery import Celery
 from celery.contrib.testing.worker import start_worker
 from httpx import ASGITransport, AsyncClient
 from kombu.asynchronous import set_event_loop
+from openpyxl import Workbook
 from qdrant_client import AsyncQdrantClient, models
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from testcontainers.qdrant import QdrantContainer
@@ -38,10 +39,18 @@ from app.core.storage_factory import StorageFactory
 from app.core.vector_store_factory import VectorStoreFactory
 from app.domain.ingestion.entities import Document, DocumentStatus
 from app.domain.ingestion.loaders import LoaderFactory
-from app.domain.processing import ChunkFilter, EmbeddingProviderError, IEmbeddingProvider
+from app.domain.processing import (
+    ChunkFilter,
+    EmbeddingProviderError,
+    IEmbeddingProvider,
+    TabularColumnProfile,
+)
 from app.domain.users.entities import User
 from app.infrastructure.db.postgres.document_repository import PostgresDocumentRepository
 from app.infrastructure.db.postgres.session import create_postgres_engine, get_postgres_sessionmaker
+from app.infrastructure.db.postgres.tabular_profile_repository import (
+    PostgresTabularProfileRepository,
+)
 from app.infrastructure.db.postgres.user_repository import PostgresUserRepository
 from app.infrastructure.storage.local import LocalFsStorage
 from app.infrastructure.vectorstore.qdrant import (
@@ -51,9 +60,9 @@ from app.infrastructure.vectorstore.qdrant import (
 )
 from app.main import app
 from app.workers import celery_app as celery_app_module
-from app.workers import ingestion_tasks
+from app.workers import ingestion_tasks, tabular_tasks
 from app.workers.async_bridge import run_async
-from tests.fakes import FakeEmbeddingProvider
+from tests.fakes import ColumnDescribingLLM, FakeEmbeddingProvider
 
 FIXTURES_DIR = (
     Path(__file__).parents[2] / "unit" / "domain" / "ingestion" / "loaders" / "fixtures"
@@ -112,12 +121,13 @@ def worker_app(
 ) -> Iterator[Celery]:
     """The production Celery modules, rebuilt against the containers."""
     importlib.reload(celery_app_module)
+    importlib.reload(tabular_tasks)
     importlib.reload(ingestion_tasks)
     get_postgres_sessionmaker.cache_clear()
     get_qdrant_client.cache_clear()
     set_event_loop(None)
     with pytest.MonkeyPatch.context() as patch:
-        # Besides the embedding provider, only `system_config` resolution is
+        # Besides the embedding provider and the LLM, only `system_config` resolution is
         # swapped: there is no Mongo here.
         patch.setattr(ingestion_tasks, "get_config_service", lambda: config_service)
         patch.setattr(
@@ -134,6 +144,14 @@ def worker_app(
             "get_embedding_provider_factory",
             lambda: SimpleNamespace(get=AsyncMock(return_value=embedding_provider)),
         )
+        patch.setattr(
+            tabular_tasks, "get_repository_factory", lambda: RepositoryFactory(config_service)
+        )
+        patch.setattr(
+            tabular_tasks,
+            "get_llm_provider_factory",
+            lambda: SimpleNamespace(get=AsyncMock(return_value=ColumnDescribingLLM())),
+        )
         # A worker stopped right after the status changed hasn't acked its task
         # yet (`task_acks_late`), so the broker would redeliver it to this one.
         celery_app_module.celery_app.control.purge()
@@ -141,6 +159,7 @@ def worker_app(
     set_event_loop(None)
     run_async(_dispose_worker_clients())
     importlib.reload(celery_app_module)
+    importlib.reload(tabular_tasks)
     importlib.reload(ingestion_tasks)
 
 
@@ -149,6 +168,17 @@ async def repository(_infra_env: None) -> AsyncIterator[PostgresDocumentReposito
     engine = create_postgres_engine()
     try:
         yield PostgresDocumentRepository(async_sessionmaker(engine, expire_on_commit=False))
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+async def profile_repository(
+    _infra_env: None,
+) -> AsyncIterator[PostgresTabularProfileRepository]:
+    engine = create_postgres_engine()
+    try:
+        yield PostgresTabularProfileRepository(async_sessionmaker(engine, expire_on_commit=False))
     finally:
         await engine.dispose()
 
@@ -196,6 +226,18 @@ async def _upload_and_wait(
     assert document is not None
     assert document.status == status
     return document
+
+
+async def _wait_for_profiles(
+    repository: PostgresTabularProfileRepository, document: Document
+) -> list[TabularColumnProfile]:
+    """Return the profiles once the second task, queued before `ready`, has stored them."""
+    async with asyncio.timeout(30):
+        while True:
+            profiles = await repository.get_by_document(document.id, document.org_id)
+            if profiles:
+                return profiles
+            await asyncio.sleep(0.05)
 
 
 async def _stored_payloads(
@@ -252,6 +294,44 @@ async def test_the_schema_of_an_uploaded_spreadsheet_is_persisted(
             loader = LoaderFactory.get_loader(document.file_type)
             assert document.schema_json == loader.load(BytesIO(content), filename=filename).schema
             assert await _stored_payloads(qdrant, document) == []
+
+
+async def test_the_columns_of_an_uploaded_spreadsheet_are_profiled(
+    worker_app: Celery,
+    client: AsyncClient,
+    repository: PostgresDocumentRepository,
+    profile_repository: PostgresTabularProfileRepository,
+) -> None:
+    """STORY-028: both files, including every sheet of a workbook, get stored profiles."""
+    workbook = Workbook()
+    sales = workbook.active
+    sales.title = "Sales"
+    for row in (["id", "revenue"], [1, 10.5], [2, 20.0]):
+        sales.append(row)
+    customers = workbook.create_sheet("Customers")
+    for row in (["id", "city"], [1, "Pune"]):
+        customers.append(row)
+    buffer = BytesIO()
+    workbook.save(buffer)
+
+    with start_worker(worker_app, perform_ping_check=False):
+        document = await _upload_and_wait(client, repository, "book.xlsx", buffer.getvalue())
+        of_workbook = await _wait_for_profiles(profile_repository, document)
+        document = await _upload_and_wait(client, repository, "a.csv", b"qty\n1\n2\n")
+        of_csv = await _wait_for_profiles(profile_repository, document)
+
+    assert [
+        (p.table_name, p.column_name, p.dtype, p.description, p.sample_values)
+        for p in of_workbook
+    ] == [
+        ("Sales", "id", "integer", 'id in "Sales"', [1, 2]),
+        ("Sales", "revenue", "float", 'revenue in "Sales"', [10.5, 20.0]),
+        ("Customers", "id", "integer", 'id in "Customers"', [1]),
+        ("Customers", "city", "string", 'city in "Customers"', ["Pune"]),
+    ]
+    assert [(p.table_name, p.column_name, p.description) for p in of_csv] == [
+        (None, "qty", "qty in (none)")
+    ]
 
 
 async def test_an_uploaded_txt_is_queryable_in_qdrant_with_its_metadata(

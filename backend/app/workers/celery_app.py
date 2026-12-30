@@ -54,7 +54,7 @@ logger = logging.getLogger(__name__)
 
 #: Modules a worker imports at startup so their tasks are registered. A new
 #: domain task module is one new entry here.
-TASK_MODULES: tuple[str, ...] = ("app.workers.ingestion_tasks",)
+TASK_MODULES: tuple[str, ...] = ("app.workers.ingestion_tasks", "app.workers.tabular_tasks")
 
 
 def build_celery_app() -> Celery:

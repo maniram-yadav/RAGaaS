@@ -37,3 +37,14 @@ class VectorDimensionMismatchError(VectorStoreError):
         )
         self.expected = expected
         self.actual = actual
+
+
+class InvalidColumnDescriptionsError(Exception):
+    """Raised when an LLM's answer doesn't describe exactly the columns asked for.
+
+    The message holds neither the answer nor any column content.
+    """
+
+    def __init__(self, column_count: int) -> None:
+        super().__init__(f"The LLM returned no usable descriptions for {column_count} columns")
+        self.column_count = column_count

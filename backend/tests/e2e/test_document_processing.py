@@ -35,8 +35,14 @@ from app.domain.users.entities import User
 from app.infrastructure.storage.local import LocalFsStorage
 from app.main import app
 from app.workers import celery_app as celery_app_module
-from app.workers import ingestion_tasks
-from tests.fakes import FakeEmbeddingProvider, InMemoryDocumentRepository, InMemoryVectorStore
+from app.workers import ingestion_tasks, tabular_tasks
+from tests.fakes import (
+    ColumnDescribingLLM,
+    FakeEmbeddingProvider,
+    InMemoryDocumentRepository,
+    InMemoryTabularProfileRepository,
+    InMemoryVectorStore,
+)
 
 FIXTURES_DIR = (
     Path(__file__).parents[1] / "unit" / "domain" / "ingestion" / "loaders" / "fixtures"
@@ -55,6 +61,7 @@ def in_memory_celery(monkeypatch: pytest.MonkeyPatch) -> Iterator[Celery]:
     get_settings.cache_clear()
     importlib.reload(celery_app_module)
     celery_app_module.celery_app.conf.result_backend = "cache+memory://"
+    importlib.reload(tabular_tasks)
     importlib.reload(ingestion_tasks)
     set_event_loop(None)
     try:
@@ -64,6 +71,7 @@ def in_memory_celery(monkeypatch: pytest.MonkeyPatch) -> Iterator[Celery]:
         monkeypatch.undo()
         get_settings.cache_clear()
         importlib.reload(celery_app_module)
+        importlib.reload(tabular_tasks)
         importlib.reload(ingestion_tasks)
 
 
@@ -144,6 +152,21 @@ async def test_uploads_are_processed_to_ready_by_a_worker(
         lambda: SimpleNamespace(get=AsyncMock(return_value=vector_store)),
     )
 
+    profiles = InMemoryTabularProfileRepository(repository)
+    monkeypatch.setattr(
+        tabular_tasks,
+        "get_repository_factory",
+        lambda: SimpleNamespace(
+            get_document_repository=AsyncMock(return_value=repository),
+            get_tabular_profile_repository=AsyncMock(return_value=profiles),
+        ),
+    )
+    monkeypatch.setattr(
+        tabular_tasks,
+        "get_llm_provider_factory",
+        lambda: SimpleNamespace(get=AsyncMock(return_value=ColumnDescribingLLM())),
+    )
+
     with start_worker(in_memory_celery, perform_ping_check=False):
         for filename in ("sample.txt", "sample.pdf", "sample.docx"):
             body = await _upload(client, filename, (FIXTURES_DIR / filename).read_bytes())
@@ -167,6 +190,21 @@ async def test_uploads_are_processed_to_ready_by_a_worker(
             (table, *_) = processed["schema_json"]["tables"]
             assert table["columns"][0]["name"] == "product"
             assert vector_store.chunks_of(UUID(body["id"])) == []
+
+            # Profiling is a second task, so it may finish after `ready`.
+            document = await repository.get_by_id(UUID(body["id"]))
+            assert document is not None
+            async with asyncio.timeout(20):
+                while True:
+                    stored = await profiles.get_by_document(document.id, document.org_id)
+                    if stored:
+                        break
+                    await asyncio.sleep(0.05)
+            assert [(p.table_name, p.column_name) for p in stored] == [
+                (table["name"], column["name"])
+                for table in processed["schema_json"]["tables"]
+                for column in table["columns"]
+            ]
 
 
 async def test_upload_queues_the_document_exactly_once(client: AsyncClient) -> None:
