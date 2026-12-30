@@ -26,15 +26,12 @@ function endSession(): never {
 }
 
 /**
- * `fetch` for a backend path without its `/api` prefix, e.g. `/documents`.
- * Resolves with the backend's response, whatever its status, except for a 401:
- * that renews the session and retries once. If the session is over, the user
+ * Resolves with the response of `send`, whatever its status, except for a 401:
+ * that renews the session and sends once more. If the session is over, the user
  * is sent to `/login` and this throws. An outage during renewal also throws an
  * `AuthApiError` (status 0 or 503) but leaves the user where they are.
  */
-export async function apiFetch(path: `/${string}`, init?: ApiFetchInit): Promise<Response> {
-  const send = () => fetch(`/api/backend${path}`, init);
-
+export async function withSessionRenewal(send: () => Promise<Response>): Promise<Response> {
   const response = await send();
   if (response.status !== 401) return response;
 
@@ -48,4 +45,12 @@ export async function apiFetch(path: `/${string}`, init?: ApiFetchInit): Promise
   const retried = await send();
   if (retried.status === 401) endSession();
   return retried;
+}
+
+/**
+ * `fetch` for a backend path without its `/api` prefix, e.g. `/documents`,
+ * with the session handling of `withSessionRenewal`.
+ */
+export function apiFetch(path: `/${string}`, init?: ApiFetchInit): Promise<Response> {
+  return withSessionRenewal(() => fetch(`/api/backend${path}`, init));
 }

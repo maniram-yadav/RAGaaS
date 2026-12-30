@@ -24,6 +24,7 @@ describe("SEO metadata routes", () => {
       ? result.rules.flatMap((rule) => rule.disallow ?? [])
       : (result.rules?.disallow ?? []);
     expect(disallow).toContain("/dashboard");
+    expect(disallow).toContain("/chat");
     expect(result.sitemap).toBe("http://localhost:3000/sitemap.xml");
   });
 });

@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 
@@ -25,15 +26,19 @@ export default async function PortalLayout({ children }: { children: ReactNode }
           <div>
             <p className="text-lg font-semibold text-foreground">RAGaaS</p>
             <nav className="mt-6 space-y-2 text-sm text-neutral-600">
-              <div>Dashboard</div>
+              <Link href="/dashboard" className="block hover:text-foreground">
+                Dashboard
+              </Link>
               <div>Documents</div>
-              <div>Chat</div>
+              <Link href="/chat" className="block hover:text-foreground">
+                Chat
+              </Link>
               <div>Billing</div>
             </nav>
           </div>
           <UserMenu />
         </aside>
-        <main className="flex-1 p-8">{children}</main>
+        <main className="min-w-0 flex-1 p-8">{children}</main>
       </div>
     </AuthProvider>
   );

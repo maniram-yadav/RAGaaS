@@ -36,7 +36,10 @@ const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
 - If renewal fails only because of an outage, it throws `AuthApiError` (status 0 or 503) and stays on the
   page. The cookies are still valid, and this is how `SessionRefresher` treats an outage too.
 - Network failures and aborts reject as they do with `fetch`.
-- `fetch` reports no upload progress.
+- `fetch` reports no upload progress; use `apiUpload` for that.
+
+**`apiUpload(path, form, onProgress)`** (`apiUpload.ts`) — posts a form with the same session handling, but through
+`XMLHttpRequest`. `onProgress` gets the share sent, from 0 to 1, and starts again if the session is renewed.
 
 **`/api/backend/[...path]`** (`frontend/app/api/backend/`, logic in `features/api-access/server/`)
 
@@ -68,4 +71,5 @@ See [docs/reference/configuration.md](../reference/configuration.md) for the ful
 ## Story references
 
 - STORY-024B — authenticated server-side API access (this doc). Builds on STORY-024
-  ([auth-ui.md](auth-ui.md)); written for STORY-025.
+  ([auth-ui.md](auth-ui.md)).
+- STORY-025 — `apiUpload`, covered by the tests of [chat-ui.md](chat-ui.md).
