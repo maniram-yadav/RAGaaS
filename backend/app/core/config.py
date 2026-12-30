@@ -85,6 +85,7 @@ def _default_retrieval_section(settings: Settings) -> dict[str, Any]:
 
 def _default_safety_section(settings: Settings) -> dict[str, Any]:
     return {
+        "max_message_length": settings.safety_max_message_length,
         "rate_limit": {"requests_per_minute": settings.safety_rate_limit_rpm},
         "moderation": {"active": settings.safety_moderation_active},
     }

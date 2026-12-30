@@ -29,7 +29,9 @@ from app.infrastructure.db.postgres.session import build_postgres_url
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # The default (True) would silence every `app.*` logger already created when
+    # migrations run inside a process that has imported the app (e.g. the tests).
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

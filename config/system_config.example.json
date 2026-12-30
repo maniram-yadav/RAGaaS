@@ -50,6 +50,7 @@
   },
 
   "safety": {
+    "max_message_length": 4000,
     "rate_limit": {
       "requests_per_minute": 60
     },

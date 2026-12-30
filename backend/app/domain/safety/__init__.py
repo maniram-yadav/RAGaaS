@@ -6,5 +6,12 @@ from app.domain.safety.pipeline import (
     Rejection,
     SafetyPipelineRunner,
 )
+from app.domain.safety.schema_validation import SchemaValidationHandler
 
-__all__ = ["MessageContext", "PipelineHandler", "Rejection", "SafetyPipelineRunner"]
+__all__ = [
+    "MessageContext",
+    "PipelineHandler",
+    "Rejection",
+    "SafetyPipelineRunner",
+    "SchemaValidationHandler",
+]

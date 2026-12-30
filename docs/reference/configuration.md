@@ -37,6 +37,7 @@ template files in sync in one pass.
 | `payment` | `active` | Which `IPaymentProvider` is active | `stripe` (`stripe` \| `razorpay` \| `paypal`) |
 | `vectorstore` | `active` | Which `IVectorStore` is active | `qdrant` |
 | `retrieval` | `top_k` | How many chunks are retrieved and put in the prompt for each chat question; must be at least 1 (STORY-023) | `5` |
+| `safety` | `max_message_length` | Max characters in a chat message, not counting whitespace around it; must be at least 1 (STORY-036). Not applied until the safety pipeline is wired into chat (STORY-044) | `4000` |
 | `safety` | `rate_limit.requests_per_minute` | Token-bucket limit (STORY-041) | `60` |
 | `safety` | `moderation.active` | Which `IModerationProvider` is active | `openai` |
 | `ingestion` | `max_upload_size_bytes` | Max accepted size for `POST /api/documents/upload` (STORY-010) | `20971520` (20 MiB) |
@@ -56,6 +57,7 @@ Credentials/secrets are **never** stored here, even for an "active" provider —
 | `DB_ACTIVE`, `STORAGE_ACTIVE`, `LLM_ACTIVE`, `PAYMENT_ACTIVE`, `VECTORSTORE_ACTIVE`, `SAFETY_MODERATION_ACTIVE` | `ConfigService` layer-2/3 fallback for the matching `system_config` `*.active` key when the Mongo document has no value for that section (STORY-003) |
 | `LLM_MODEL`, `LLM_TEMPERATURE`, `LLM_MAX_TOKENS`, `LLM_EMBEDDING_ACTIVE`, `LLM_EMBEDDING_MODEL` | `ConfigService` fallback for `llm.*` tunables |
 | `RETRIEVAL_TOP_K` | `ConfigService` fallback for `retrieval.top_k` (STORY-023) |
+| `SAFETY_MAX_MESSAGE_LENGTH` | `ConfigService` fallback for `safety.max_message_length` (STORY-036) |
 | `SAFETY_RATE_LIMIT_RPM` | `ConfigService` fallback for `safety.rate_limit.requests_per_minute` |
 | `INGESTION_MAX_UPLOAD_SIZE_BYTES`, `INGESTION_ALLOWED_EXTENSIONS` | `ConfigService` fallback for `ingestion.max_upload_size_bytes`/`ingestion.allowed_extensions` (STORY-010) |
 | `INGESTION_CHUNK_SIZE`, `INGESTION_CHUNK_OVERLAP` | `ConfigService` fallback for `ingestion.chunking.chunk_size`/`chunk_overlap` (STORY-015); per-file-type overrides are `system_config`-only |
