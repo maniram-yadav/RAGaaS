@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 import re
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -24,11 +24,14 @@ from app.domain.ingestion.entities import Document, DocumentStatus
 from app.domain.ingestion.errors import DocumentNotFoundError
 from app.domain.ingestion.repository import IDocumentRepository
 from app.domain.processing import (
+    Aggregation,
     ChunkFilter,
     DocumentChunk,
     IEmbeddingProvider,
     ITabularProfileRepository,
+    ITabularStore,
     IVectorStore,
+    RowFilter,
     ScoredChunk,
     TabularColumnProfile,
     Vector,
@@ -113,6 +116,45 @@ class InMemoryTabularProfileRepository(ITabularProfileRepository):
         if document is None or document.org_id != org_id:
             return []
         return list(self._profiles.get(document_id, []))
+
+
+class InMemoryTabularStore(ITabularStore):
+    """`ITabularStore` checking documents against `documents`; it can't filter or aggregate."""
+
+    def __init__(self, documents: IDocumentRepository) -> None:
+        self._documents = documents
+        self._rows: dict[tuple[UUID, str | None], list[dict[str, Any]]] = {}
+
+    async def store_rows(
+        self,
+        document_id: UUID,
+        org_id: str,
+        table_name: str | None,
+        rows: Iterable[Mapping[str, Any]],
+    ) -> None:
+        document = await self._documents.get_by_id(document_id)
+        if (
+            document is None
+            or document.org_id != org_id
+            or document.status is DocumentStatus.DELETING
+        ):
+            raise DocumentNotFoundError(document_id)
+        self._rows[document_id, table_name] = [dict(row) for row in rows]
+
+    async def query_rows(
+        self,
+        document_id: UUID,
+        org_id: str,
+        table_name: str | None,
+        filters: Sequence[RowFilter] = (),
+        aggregation: Aggregation | None = None,
+    ) -> list[dict[str, Any]]:
+        if filters or aggregation is not None:
+            raise NotImplementedError
+        document = await self._documents.get_by_id(document_id)
+        if document is None or document.org_id != org_id:
+            return []
+        return list(self._rows.get((document_id, table_name), []))
 
 
 class InMemoryConversationRepository(IConversationRepository):

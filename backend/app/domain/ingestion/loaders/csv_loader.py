@@ -1,7 +1,8 @@
 """`CsvLoader` — the `BaseLoader` for `.csv` files (STORY-026).
 
 Content is the file's text verbatim; `RawDocument.schema` describes its one
-table. The first non-empty line is the header. The delimiter is a comma.
+table and `RawDocument.tables` holds its rows. The first non-empty line is the
+header. The delimiter is a comma.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ import pandas as pd
 from pandas.errors import EmptyDataError
 
 from app.domain.ingestion.loaders.base import BaseLoader, RawDocument
-from app.domain.ingestion.loaders.tabular import is_blank, table_schema
+from app.domain.ingestion.loaders.tabular import is_blank, read_table, table_schema
 
 #: Placeholders for "no value", ignored when they stand between typed values.
 _MISSING = {"na", "n/a", "nan", "null", "none", "-"}
@@ -30,7 +31,7 @@ _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}.*)?")
 
 
 class CsvLoader(BaseLoader):
-    """Loads `.csv` files as text plus the schema of their table."""
+    """Loads `.csv` files as text plus the schema and rows of their table."""
 
     def load(self, file: BinaryIO, *, filename: str) -> RawDocument:
         content = file.read().decode("utf-8-sig", errors="replace")
@@ -39,7 +40,7 @@ class CsvLoader(BaseLoader):
         if rows:
             header, *data = rows
             columns = [_typed([row[index] for row in data]) for index in range(len(header))]
-            tables.append(table_schema(header, columns))
+            tables.append(read_table(header, columns))
         return RawDocument(
             content=content,
             metadata={
@@ -48,7 +49,8 @@ class CsvLoader(BaseLoader):
                 "char_count": len(content),
                 "table_count": len(tables),
             },
-            schema={"tables": tables},
+            schema={"tables": [table_schema(table) for table in tables]},
+            tables=tables,
         )
 
 

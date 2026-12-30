@@ -20,6 +20,7 @@ from app.infrastructure.db.postgres.document_repository import PostgresDocumentR
 from app.infrastructure.db.postgres.tabular_profile_repository import (
     PostgresTabularProfileRepository,
 )
+from app.infrastructure.db.postgres.tabular_store import PostgresTabularStore
 from app.infrastructure.db.postgres.user_repository import PostgresUserRepository
 
 
@@ -112,3 +113,14 @@ async def test_get_tabular_profile_repository_returns_working_postgres_repo(
 
     assert isinstance(repo, PostgresTabularProfileRepository)
     assert await repo.get_by_document(uuid4(), "org-factory") == []
+
+
+async def test_get_tabular_store_returns_working_postgres_store(
+    fresh_global_postgres_sessionmaker_cache: None,
+) -> None:
+    factory = RepositoryFactory(config_service=_FixedDbConfigService(active="postgres"))
+
+    store = await factory.get_tabular_store()
+
+    assert isinstance(store, PostgresTabularStore)
+    assert await store.query_rows(uuid4(), "org-factory", None) == []

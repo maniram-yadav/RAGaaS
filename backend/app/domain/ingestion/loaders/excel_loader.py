@@ -2,7 +2,8 @@
 
 Every non-empty sheet is one table whose first non-empty row is the header.
 Content is each sheet as CSV text, separated by a form feed like PDF pages;
-`RawDocument.schema` describes the tables. Formulas count as the result Excel
+`RawDocument.schema` describes the tables and `RawDocument.tables` holds their
+rows. Formulas count as the result Excel
 last saved for them.
 """
 
@@ -17,15 +18,15 @@ from openpyxl import load_workbook
 from openpyxl.cell.cell import ERROR_CODES
 
 from app.domain.ingestion.loaders.base import BaseLoader, RawDocument
-from app.domain.ingestion.loaders.tabular import is_blank, table_schema
+from app.domain.ingestion.loaders.tabular import TabularTable, is_blank, read_table, table_schema
 
 
 class ExcelLoader(BaseLoader):
-    """Loads `.xlsx` files as text plus the schema of every sheet."""
+    """Loads `.xlsx` files as text plus the schema and rows of every sheet."""
 
     def load(self, file: BinaryIO, *, filename: str) -> RawDocument:
         texts: list[str] = []
-        tables: list[dict[str, Any]] = []
+        tables: list[TabularTable] = []
         workbook = load_workbook(file, read_only=True, data_only=True)
         try:
             for sheet in workbook.worksheets:
@@ -36,7 +37,7 @@ class ExcelLoader(BaseLoader):
                     continue
                 header, *data = rows
                 columns = [[row[index] for row in data] for index in range(len(header))]
-                tables.append(table_schema(header, columns, name=sheet.title))
+                tables.append(read_table(header, columns, name=sheet.title))
                 texts.append(_to_csv(rows))
         finally:
             workbook.close()
@@ -50,7 +51,8 @@ class ExcelLoader(BaseLoader):
                 "char_count": len(content),
                 "table_count": len(tables),
             },
-            schema={"tables": tables},
+            schema={"tables": [table_schema(table) for table in tables]},
+            tables=tables,
         )
 
 

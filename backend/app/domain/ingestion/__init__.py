@@ -10,6 +10,7 @@ from app.domain.ingestion.loaders import (
     LoaderFactory,
     PdfLoader,
     RawDocument,
+    TabularTable,
     TextLoader,
 )
 from app.domain.ingestion.repository import IDocumentRepository
@@ -26,6 +27,7 @@ __all__ = [
     "LoaderFactory",
     "PdfLoader",
     "RawDocument",
+    "TabularTable",
     "TextLoader",
     "UnsupportedFileTypeError",
 ]

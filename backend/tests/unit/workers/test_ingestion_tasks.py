@@ -10,6 +10,7 @@ import asyncio
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
@@ -23,6 +24,7 @@ from app.domain.processing import (
     DocumentChunk,
     EmbeddingProviderError,
     IEmbeddingProvider,
+    ITabularStore,
     Vector,
     VectorDimensionMismatchError,
     VectorStoreError,
@@ -31,7 +33,12 @@ from app.domain.storage.service import IStorageService
 from app.workers import ingestion_tasks
 from app.workers.celery_app import RETRY_KWARGS, TASK_MODULES, DeadLetterTask
 from app.workers.ingestion_tasks import process_document
-from tests.fakes import FakeEmbeddingProvider, InMemoryDocumentRepository, InMemoryVectorStore
+from tests.fakes import (
+    FakeEmbeddingProvider,
+    InMemoryDocumentRepository,
+    InMemoryTabularStore,
+    InMemoryVectorStore,
+)
 
 FIXTURES_DIR = Path(__file__).parents[1] / "domain" / "ingestion" / "loaders" / "fixtures"
 UPLOADED, PROCESSING, READY, FAILED = (
@@ -45,6 +52,11 @@ UPLOADED, PROCESSING, READY, FAILED = (
 @pytest.fixture
 def repository() -> InMemoryDocumentRepository:
     return InMemoryDocumentRepository()
+
+
+@pytest.fixture
+def tabular_store(repository: InMemoryDocumentRepository) -> AsyncMock:
+    return AsyncMock(spec=ITabularStore, wraps=InMemoryTabularStore(repository))
 
 
 @pytest.fixture
@@ -82,6 +94,7 @@ def queued_profilings(monkeypatch: pytest.MonkeyPatch) -> MagicMock:
 def _wiring(
     monkeypatch: pytest.MonkeyPatch,
     repository: InMemoryDocumentRepository,
+    tabular_store: AsyncMock,
     storage: AsyncMock,
     embedding_provider: AsyncMock,
     vector_store: InMemoryVectorStore,
@@ -92,7 +105,10 @@ def _wiring(
     monkeypatch.setattr(
         ingestion_tasks,
         "get_repository_factory",
-        lambda: SimpleNamespace(get_document_repository=AsyncMock(return_value=repository)),
+        lambda: SimpleNamespace(
+            get_document_repository=AsyncMock(return_value=repository),
+            get_tabular_store=AsyncMock(return_value=tabular_store),
+        ),
     )
     monkeypatch.setattr(
         ingestion_tasks,
@@ -207,6 +223,33 @@ def test_a_spreadsheet_is_not_ready_until_its_profiling_is_queued(
 
     assert repository.status_history[document.id] == [UPLOADED, PROCESSING, PROCESSING, READY]
     assert queued_profilings.call_count == 2
+
+
+def test_a_spreadsheet_is_not_ready_until_its_rows_are_stored(
+    repository: InMemoryDocumentRepository,
+    storage: AsyncMock,
+    tabular_store: AsyncMock,
+    queued_profilings: MagicMock,
+) -> None:
+    storage.read.return_value = b"a,b\n1,2\n"
+    working = InMemoryTabularStore(repository)
+    failures = iter([ConnectionError("db down")])
+
+    async def _store_rows(*args: Any) -> None:
+        if (error := next(failures, None)) is not None:
+            raise error
+        await working.store_rows(*args)
+
+    tabular_store.store_rows.side_effect = _store_rows
+    document = _create(repository, "a.csv")
+
+    _run(document)
+
+    assert repository.status_history[document.id] == [UPLOADED, PROCESSING, PROCESSING, READY]
+    rows = asyncio.run(working.query_rows(document.id, document.org_id, None))
+    assert rows == [{"a": 1, "b": 2}]
+    # The attempt that stored no rows queued no profiling.
+    queued_profilings.assert_called_once()
 
 
 def test_a_spreadsheet_deleted_while_processing_is_not_failed(

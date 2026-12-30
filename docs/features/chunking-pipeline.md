@@ -7,7 +7,7 @@ stores them in the vector store, implementing plan §4.2 (Processing Module) and
 queues the `ingestion.process_document` Celery task, which runs the shared extract → transform → load
 skeleton and moves `Document.status` from `uploaded` through `processing` to `ready`, or to `failed`.
 For text, PDF and DOCX, `ready` means the chunks are stored and searchable. Spreadsheets take a separate pipeline that
-stores their schema only. The embedding and vector store interfaces are
+stores their schema and rows. The embedding and vector store interfaces are
 described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
 
 ## Interfaces / contracts
@@ -21,8 +21,9 @@ described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
   `IEmbeddingProvider.embed_documents`, deletes the document's old vectors, then calls `IVectorStore.upsert`.
   Both collaborators are constructor arguments; the worker resolves them through their factories.
 - `TabularProcessingPipeline` (STORY-026) — for `.xlsx`/`.csv`. `transform()` returns the loader's
-  [schema](document-loaders.md#the-tabular-schema); `load()` stores it as `Document.schema_json` through
-  `IDocumentRepository.update_schema`, then queues [column profiling](tabular-column-profiling.md). It needs no
+  [schema](document-loaders.md#the-tabular-schema) and tables as a `TabularContent`. `load()` stores the schema as
+  `Document.schema_json` through `IDocumentRepository.update_schema`, then every table's rows in the
+  [tabular store](tabular-store.md), then queues [column profiling](tabular-column-profiling.md). It needs no
   embedding provider or vector store.
 - `app.workers.ingestion_tasks._PIPELINE_BUILDERS` — file types that don't use the text pipeline. Another pipeline
   is one new entry.
@@ -64,8 +65,9 @@ described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
 - Until the worker notices, usually moments later, a deleted document's chunks can briefly be searchable. They stay
   until the [cleanup](document-upload.md#cleaning-up-vectors-of-deleted-documents) is run if the worker process dies
   in that moment, if the database can't be read then, or if both the vector store and the broker are down.
-- **A `ready` spreadsheet can't answer questions yet.** Only its schema is stored; storing and searching rows is
-  STORY-029 to STORY-033. Spreadsheets uploaded before STORY-026 are `failed` and must be uploaded again.
+- **A `ready` spreadsheet can't answer questions yet.** Its schema and rows are stored, but answering from them is
+  STORY-030 to STORY-033. Spreadsheets uploaded before STORY-026 are `failed` and must be uploaded again. Those
+  processed before STORY-029 are `ready` without rows until `process_document` is queued for them again.
 - A document with no extractable text (e.g. a scanned PDF) becomes `ready` with zero chunks and a
   worker warning.
 
@@ -91,7 +93,7 @@ pytest tests/integration/documents/test_upload_processing.py -q   # requires Doc
 
 - `tests/unit/domain/processing/` — exact chunk count/size/overlap, per-type config, the `.txt`/`.pdf`/
   `.docx` loader fixtures, page numbers, cleaning, step order, embedding and storing, stale chunk removal.
-- `tests/unit/domain/processing/test_tabular_pipeline.py` — storing and replacing a schema, deleted document.
+- `tests/unit/domain/processing/test_tabular_pipeline.py` — storing and replacing a schema and rows, deleted document.
 - `tests/unit/workers/test_ingestion_tasks.py`, `test_async_bridge.py` — status transitions, retry,
   terminal failure and dead-lettering, error reasons, unsupported type, deletion before and during processing,
   config fallback.
@@ -108,4 +110,5 @@ To run a worker locally: `celery -A app.workers.celery_app worker` (from `backen
 - STORY-015 — `BaseProcessingPipeline`, `TextProcessingPipeline`, `process_document`, upload wiring.
 - STORY-018 — `TextProcessingPipeline.load()` embeds and stores chunks; `Document.error_reason`.
 - STORY-026 — `TabularProcessingPipeline` and the pipeline choice per file type.
+- STORY-029 — `TabularProcessingPipeline` stores the rows too.
 - Fix outside the backlog — no vectors are left when a document is deleted during processing.

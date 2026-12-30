@@ -19,7 +19,8 @@ names, inferred types, samples), which the column-aware Q&A of plan §4.2 needs.
   (Liskov) via this exact signature.
 - `app.domain.ingestion.loaders.base.RawDocument` — `@dataclass(slots=True)` value object:
   `content: str`, `metadata: dict[str, Any] = field(default_factory=dict)`,
-  `schema: dict[str, Any] | None = None` (set by the tabular loaders only). Loaders populate `metadata`
+  `schema: dict[str, Any] | None = None` and `tables: list[TabularTable] | None = None` (both set by the
+  tabular loaders only). Loaders populate `metadata`
   with at least `source` (original filename) and `file_type` (lowercased extension); individual loaders
   may add more (e.g. `PdfLoader` adds `page_count`).
 - `app.domain.ingestion.loaders.text_loader.TextLoader` — the first concrete `BaseLoader`. Decodes the
@@ -42,8 +43,9 @@ names, inferred types, samples), which the column-aware Q&A of plan §4.2 needs.
   (UTF-8, byte-order mark removed). Extra metadata: `table_count`.
 - `app.domain.ingestion.loaders.excel_loader.ExcelLoader` (STORY-026) — built on `openpyxl`. `content` is each
   non-empty sheet as CSV text, joined with `\f`. Extra metadata: `table_count`.
-- `app.domain.ingestion.loaders.tabular.table_schema` (STORY-026) — builds the schema for both, see
-  [below](#the-tabular-schema).
+- `app.domain.ingestion.loaders.tabular` — `read_table` builds a `TabularTable` with every cell (STORY-029) and
+  `table_schema` describes it, see [below](#the-tabular-schema). `TabularTable.rows()` yields the complete rows with
+  JSON values, for the [tabular store](tabular-store.md).
 - `app.domain.ingestion.loaders.factory.LoaderFactory` — `get_loader(file_type: str) -> BaseLoader`
   (`@staticmethod`), matching `file_type` case-insensitively against `_LOADER_REGISTRY`, a module-level
   `dict[str, type[BaseLoader]]` keyed by lowercased extension (mirrors the shape of
@@ -136,7 +138,7 @@ future loader story needs a knob (e.g. chunk size, which belongs to STORY-015).
 
 - `backend/tests/unit/domain/ingestion/loaders/test_csv_loader.py`, `test_excel_loader.py` (STORY-026) — dtypes and
   samples of `fixtures/sample.csv`/`sample.xlsx`, which mix column types and contain an empty column and a column of
-  mixed values; also codes, dates, missing values, headers, several sheets, empty files and strict JSON output.
+  mixed values; also codes, dates, missing values, headers, several sheets, empty files, strict JSON output and complete rows.
 
 Run with (from `backend/`):
 
@@ -154,3 +156,4 @@ pytest tests/unit -q                            # full backend unit suite, no ex
   `LoaderFactory` with zero diff to `get_loader` itself.
 - STORY-026 — `ExcelLoader`, `CsvLoader`, `RawDocument.schema`; the schema is stored by
   `TabularProcessingPipeline`, see [chunking-pipeline.md](chunking-pipeline.md).
+- STORY-029 — `RawDocument.tables`, `TabularTable`.

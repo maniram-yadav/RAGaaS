@@ -1,8 +1,9 @@
-"""Schema extraction shared by the tabular loaders (STORY-026, plan §4.1).
+"""Tables and their schema, shared by the tabular loaders (plan §4.1).
 
 `CsvLoader` and `ExcelLoader` only differ in how they get rows of cells out of
-a file; `table_schema()` turns those rows into the JSON-safe description that
-is stored as `Document.schema_json`:
+a file. `read_table()` turns those into a `TabularTable` holding every row, and
+`table_schema()` turns that into the JSON-safe description that is stored as
+`Document.schema_json`:
 
     {"tables": [{"name": str | None, "row_count": int,
                  "columns": [{"name": str, "dtype": str, "sample_values": [...]}],
@@ -15,7 +16,8 @@ sheet. Cells of a sample row are in the order of `columns`.
 from __future__ import annotations
 
 import math
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any
 
@@ -50,37 +52,71 @@ def is_blank(cell: Any) -> bool:
     return cell is None or (isinstance(cell, float) and math.isnan(cell))
 
 
-def table_schema(
+@dataclass(slots=True)
+class TabularTable:
+    """One table of a file with all its cells.
+
+    `name` and the keys of `columns` are the names used in the schema. The cells
+    are kept by column, as parsed: a date is a `datetime`, for example.
+    """
+
+    # The sheet of a workbook; `None` for a CSV file.
+    name: str | None
+    row_count: int
+    columns: dict[str, Sequence[Any]]
+
+    def rows(self) -> Iterator[dict[str, Any]]:
+        """Yield every row, in the order of the file, as column name -> JSON value.
+
+        Text is complete, unlike in the schema's samples. Dates and times are
+        ISO strings; blank cells, NaN and infinity are `None`. Rows are built
+        one at a time, because a file may hold hundreds of thousands.
+        """
+        names = list(self.columns)
+        for cells in zip(*self.columns.values(), strict=True):
+            yield {
+                name: _json_value(cell, max_length=None)
+                for name, cell in zip(names, cells, strict=True)
+            }
+
+
+def read_table(
     header: Sequence[Any], columns: Sequence[Sequence[Any]], *, name: str | None = None
-) -> dict[str, Any]:
-    """Describe a table given its header cells and its data, column by column.
+) -> TabularTable:
+    """Build a table from its header cells and its data, column by column.
 
     A column with neither a name nor any value (a trailing comma, a formatted
-    but unused spreadsheet column) is left out. One with only a name is kept,
-    with dtype `empty`.
+    but unused spreadsheet column) is left out.
     """
-    described = [
-        (column_name, values)
-        for column_name, cell, values in zip(
-            _column_names(header), header, columns, strict=True
-        )
-        if not (is_blank(cell) and all(map(is_blank, values)))
-    ]
-    row_count = len(columns[0]) if columns else 0
+    return TabularTable(
+        name=name,
+        row_count=len(columns[0]) if columns else 0,
+        columns={
+            column_name: values
+            for column_name, cell, values in zip(
+                _column_names(header), header, columns, strict=True
+            )
+            if not (is_blank(cell) and all(map(is_blank, values)))
+        },
+    )
+
+
+def table_schema(table: TabularTable) -> dict[str, Any]:
+    """Describe a table. A column without any value has the dtype `empty`."""
     return {
-        "name": name,
-        "row_count": row_count,
+        "name": table.name,
+        "row_count": table.row_count,
         "columns": [
             {
                 "name": column_name,
                 "dtype": _dtype(values),
                 "sample_values": _sample_values(values),
             }
-            for column_name, values in described
+            for column_name, values in table.columns.items()
         ],
         "sample_rows": [
-            [_json_value(values[index]) for _, values in described]
-            for index in range(min(row_count, SAMPLE_SIZE))
+            [_json_value(values[index]) for values in table.columns.values()]
+            for index in range(min(table.row_count, SAMPLE_SIZE))
         ],
     }
 

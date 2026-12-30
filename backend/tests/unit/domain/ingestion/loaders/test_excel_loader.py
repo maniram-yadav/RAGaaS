@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import json
-from datetime import time, timedelta
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -119,3 +119,44 @@ def test_rows_longer_than_the_header_keep_their_cells() -> None:
 
 def test_an_empty_workbook_has_no_tables() -> None:
     assert _tables() == []
+
+
+def test_tables_hold_every_row_of_every_sheet() -> None:
+    """STORY-029: under the names of the schema, with JSON values."""
+    workbook = Workbook()
+    sales = workbook.active
+    sales.title = "Sales"
+    sales.append(["id", "day", "at", "took", "note"])
+    for number in range(20):
+        sales.append(
+            [number, datetime(2024, 1, 31), time(9, 30), timedelta(hours=30), "x" * 1000]
+        )
+    sales.append([20.5, None, "#N/A", None, "  "])
+    costs = workbook.create_sheet("Costs")
+    costs.append(["id"])
+    costs.append([7])
+    workbook.create_sheet("Empty")
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    buffer.seek(0)
+
+    result = ExcelLoader().load(buffer, filename="data.xlsx")
+
+    assert result.schema is not None
+    assert result.tables is not None
+    assert [(table.name, table.row_count, list(table.columns)) for table in result.tables] == [
+        (table["name"], table["row_count"], [column["name"] for column in table["columns"]])
+        for table in result.schema["tables"]
+    ]
+    of_sales, of_costs = (list(table.rows()) for table in result.tables)
+    assert of_sales == [
+        {
+            "id": number,
+            "day": "2024-01-31T00:00:00",
+            "at": "09:30:00",
+            "took": "1 day, 6:00:00",
+            "note": "x" * 1000,
+        }
+        for number in range(20)
+    ] + [{"id": 20.5, "day": None, "at": None, "took": None, "note": None}]
+    assert of_costs == [{"id": 7}]

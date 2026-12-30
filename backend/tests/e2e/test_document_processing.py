@@ -41,6 +41,7 @@ from tests.fakes import (
     FakeEmbeddingProvider,
     InMemoryDocumentRepository,
     InMemoryTabularProfileRepository,
+    InMemoryTabularStore,
     InMemoryVectorStore,
 )
 
@@ -128,10 +129,14 @@ async def test_uploads_are_processed_to_ready_by_a_worker(
         "get_config_service",
         lambda: ConfigService(collection=None, settings=Settings(_env_file=None)),
     )
+    tabular_store = InMemoryTabularStore(repository)
     monkeypatch.setattr(
         ingestion_tasks,
         "get_repository_factory",
-        lambda: SimpleNamespace(get_document_repository=AsyncMock(return_value=repository)),
+        lambda: SimpleNamespace(
+            get_document_repository=AsyncMock(return_value=repository),
+            get_tabular_store=AsyncMock(return_value=tabular_store),
+        ),
     )
     monkeypatch.setattr(
         ingestion_tasks,
@@ -191,9 +196,15 @@ async def test_uploads_are_processed_to_ready_by_a_worker(
             assert table["columns"][0]["name"] == "product"
             assert vector_store.chunks_of(UUID(body["id"])) == []
 
-            # Profiling is a second task, so it may finish after `ready`.
             document = await repository.get_by_id(UUID(body["id"]))
             assert document is not None
+            for described in processed["schema_json"]["tables"]:
+                rows = await tabular_store.query_rows(
+                    document.id, document.org_id, described["name"]
+                )
+                assert len(rows) == described["row_count"] > 0
+
+            # Profiling is a second task, so it may finish after `ready`.
             async with asyncio.timeout(20):
                 while True:
                     stored = await profiles.get_by_document(document.id, document.org_id)

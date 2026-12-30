@@ -13,6 +13,7 @@ from app.domain.ingestion.loaders.docx_loader import DocxLoader
 from app.domain.ingestion.loaders.excel_loader import ExcelLoader
 from app.domain.ingestion.loaders.factory import LoaderFactory
 from app.domain.ingestion.loaders.pdf_loader import PdfLoader
+from app.domain.ingestion.loaders.tabular import TabularTable
 from app.domain.ingestion.loaders.text_loader import TextLoader
 
 __all__ = [
@@ -23,5 +24,6 @@ __all__ = [
     "LoaderFactory",
     "PdfLoader",
     "RawDocument",
+    "TabularTable",
     "TextLoader",
 ]

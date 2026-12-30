@@ -142,3 +142,40 @@ def test_a_byte_order_mark_is_not_part_of_the_first_name() -> None:
 def test_a_line_with_too_many_cells_is_an_error_instead_of_lost_data() -> None:
     with pytest.raises(ValueError, match="Expected 2 fields"):
         _load("a,b\n1,2\n1,2,3\n")
+
+
+def test_tables_hold_every_complete_row_under_the_names_of_the_schema() -> None:
+    """STORY-029: unlike the schema's samples, nothing is left out or cut."""
+    result = _load(
+        "id,id,,note,\n" + "".join(f"{n},0{n},x,{'y' * 1000}{n},\n" for n in range(50))
+    )
+
+    assert result.schema is not None
+    assert result.tables is not None
+    (table,) = result.tables
+    (described,) = result.schema["tables"]
+    assert (table.name, table.row_count) == (described["name"], described["row_count"])
+    assert list(table.columns) == [column["name"] for column in described["columns"]]
+    assert list(table.rows()) == [
+        {"id": n, "id_2": f"0{n}", "column_3": "x", "note": f"{'y' * 1000}{n}"}
+        for n in range(50)
+    ]
+
+
+def test_rows_are_typed_and_strictly_json_serializable() -> None:
+    result = _load("day,at,rate,paid\n2024-01-31,2024-01-31 09:30,1e999,true\nN/A,,2.5,\n")
+
+    assert result.tables is not None
+    rows = list(result.tables[0].rows())
+    assert json.loads(json.dumps(rows, allow_nan=False)) == [
+        {"day": "2024-01-31T00:00:00", "at": "2024-01-31T09:30:00", "rate": None, "paid": True},
+        {"day": None, "at": None, "rate": 2.5, "paid": None},
+    ]
+
+
+@pytest.mark.parametrize(("text", "tables"), [("", []), ("a,b\n", [[]])])
+def test_files_without_rows(text: str, tables: list[list[Any]]) -> None:
+    result = _load(text)
+
+    assert result.tables is not None
+    assert [list(table.rows()) for table in result.tables] == tables

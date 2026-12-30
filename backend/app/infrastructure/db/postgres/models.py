@@ -5,7 +5,7 @@
 `app.domain.ingestion.entities.Document` (STORY-009). `ConversationModel` and
 `MessageModel` map `app.domain.chat.entities` (STORY-022), and
 `TabularColumnProfileModel` maps `app.domain.processing.column_profile`
-(STORY-027). All intentionally live
+(STORY-027). `TabularRowModel` holds the rows of `ITabularStore` (STORY-029). All intentionally live
 here (infra), not in `app/domain/**` — the domain layer stays framework-free
 (Dependency Inversion). Conversion between an ORM row and its domain entity
 happens in the matching `Postgres*Repository`.
@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -165,6 +166,36 @@ class TabularColumnProfileModel(Base):
             "document_id",
             "table_name",
             func.md5(column_name),
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+
+class TabularRowModel(Base):
+    """`tabular_rows` table — every row of every spreadsheet, one JSON object each."""
+
+    __tablename__ = "tabular_rows"
+
+    document_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), nullable=False
+    )
+    # The sheet of a workbook; `NULL` for a CSV file.
+    table_name: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # The row's position in the file, from 0.
+    row_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    # Column name -> value.
+    data: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+
+    # The unique index is the key: a primary key can't contain a nullable
+    # column, and a surrogate one would cost a second index on a large table.
+    __mapper_args__ = {"primary_key": [document_id, table_name, row_index]}
+    __table_args__ = (
+        Index(
+            "uq_tabular_rows_document_id_table_name_row_index",
+            "document_id",
+            "table_name",
+            "row_index",
             unique=True,
             postgresql_nulls_not_distinct=True,
         ),

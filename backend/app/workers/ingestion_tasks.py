@@ -73,9 +73,11 @@ async def _queue_profiling(document: Document) -> None:
 
 
 async def _build_tabular_pipeline() -> TabularProcessingPipeline:
+    repositories = get_repository_factory()
     return TabularProcessingPipeline(
         storage_service=await get_storage_factory().get_storage_service(),
-        document_repository=await get_repository_factory().get_document_repository(),
+        document_repository=await repositories.get_document_repository(),
+        tabular_store=await repositories.get_tabular_store(),
         queue_profiling=_queue_profiling,
     )
 

@@ -40,9 +40,13 @@ from app.core.vector_store_factory import VectorStoreFactory
 from app.domain.ingestion.entities import Document, DocumentStatus
 from app.domain.ingestion.loaders import LoaderFactory
 from app.domain.processing import (
+    AggregateFunction,
+    Aggregation,
     ChunkFilter,
     EmbeddingProviderError,
+    FilterOperator,
     IEmbeddingProvider,
+    RowFilter,
     TabularColumnProfile,
 )
 from app.domain.users.entities import User
@@ -51,6 +55,7 @@ from app.infrastructure.db.postgres.session import create_postgres_engine, get_p
 from app.infrastructure.db.postgres.tabular_profile_repository import (
     PostgresTabularProfileRepository,
 )
+from app.infrastructure.db.postgres.tabular_store import PostgresTabularStore
 from app.infrastructure.db.postgres.user_repository import PostgresUserRepository
 from app.infrastructure.storage.local import LocalFsStorage
 from app.infrastructure.vectorstore.qdrant import (
@@ -179,6 +184,15 @@ async def profile_repository(
     engine = create_postgres_engine()
     try:
         yield PostgresTabularProfileRepository(async_sessionmaker(engine, expire_on_commit=False))
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+async def tabular_store(_infra_env: None) -> AsyncIterator[PostgresTabularStore]:
+    engine = create_postgres_engine()
+    try:
+        yield PostgresTabularStore(async_sessionmaker(engine, expire_on_commit=False))
     finally:
         await engine.dispose()
 
@@ -332,6 +346,52 @@ async def test_the_columns_of_an_uploaded_spreadsheet_are_profiled(
     assert [(p.table_name, p.column_name, p.description) for p in of_csv] == [
         (None, "qty", "qty in (none)")
     ]
+
+
+async def test_the_rows_of_an_uploaded_spreadsheet_are_queryable_once_it_is_ready(
+    worker_app: Celery,
+    client: AsyncClient,
+    repository: PostgresDocumentRepository,
+    tabular_store: PostgresTabularStore,
+) -> None:
+    """STORY-029: every row is stored, also after processing the document again."""
+    long_text = "late delivery " * 50
+    csv = "id,region,revenue,note\n" + "".join(
+        f"{n},{'North' if n % 2 else 'South'},{n}.5,{long_text}{n}\n" for n in range(100)
+    )
+    expected = [
+        {
+            "id": n,
+            "region": "North" if n % 2 else "South",
+            "revenue": n + 0.5,
+            "note": f"{long_text}{n}",
+        }
+        for n in range(100)
+    ]
+
+    with start_worker(worker_app, perform_ping_check=False):
+        document = await _upload_and_wait(client, repository, "sales.csv", csv.encode())
+        assert document.status is DocumentStatus.READY
+        rows = await tabular_store.query_rows(document.id, document.org_id, None)
+        assert rows == expected
+
+    # The broker delivers a task again if its worker died before acknowledging it.
+    await asyncio.to_thread(
+        ingestion_tasks.process_document.apply, args=[str(document.id)], throw=True
+    )
+
+    assert await tabular_store.query_rows(document.id, document.org_id, None) == expected
+    assert await tabular_store.query_rows(
+        document.id,
+        document.org_id,
+        None,
+        [RowFilter("region", FilterOperator.EQ, "North")],
+        Aggregation(AggregateFunction.SUM, "revenue"),
+    ) == [{"sum": 2525.0}]
+    assert await tabular_store.query_rows(document.id, "another-org", None) == []
+
+    await repository.delete(document.id)
+    assert await tabular_store.query_rows(document.id, document.org_id, None) == []
 
 
 async def test_an_uploaded_txt_is_queryable_in_qdrant_with_its_metadata(
