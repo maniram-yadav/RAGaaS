@@ -106,6 +106,7 @@ class Settings(BaseSettings):
 
     safety_max_message_length: int = 4000
     safety_rate_limit_rpm: int = 60
+    safety_org_rate_limit_rpm: int = 600
     safety_moderation_active: str = "openai"
 
     ingestion_max_upload_size_bytes: int = 20_971_520

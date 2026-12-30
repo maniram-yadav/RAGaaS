@@ -52,7 +52,8 @@
   "safety": {
     "max_message_length": 4000,
     "rate_limit": {
-      "requests_per_minute": 60
+      "requests_per_minute": 60,
+      "org_requests_per_minute": 600
     },
     "moderation": {
       "active": "openai"

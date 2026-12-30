@@ -38,7 +38,8 @@ template files in sync in one pass.
 | `vectorstore` | `active` | Which `IVectorStore` is active | `qdrant` |
 | `retrieval` | `top_k` | How many chunks are retrieved and put in the prompt for each chat question; must be at least 1 (STORY-023) | `5` |
 | `safety` | `max_message_length` | Max characters in a chat message, not counting whitespace around it; must be at least 1 (STORY-036). Not applied until the safety pipeline is wired into chat (STORY-044) | `4000` |
-| `safety` | `rate_limit.requests_per_minute` | Token-bucket limit (STORY-041) | `60` |
+| `safety` | `rate_limit.requests_per_minute` | Chat messages per minute for each user, as a token bucket: also the size of a burst; must be at least 1 (STORY-041). Not applied until the safety pipeline is wired into chat (STORY-044) | `60` |
+| `safety` | `rate_limit.org_requests_per_minute` | The same for all users of an organization together (STORY-041) | `600` |
 | `safety` | `moderation.active` | Which `IModerationProvider` is active | `openai` |
 | `ingestion` | `max_upload_size_bytes` | Max accepted size for `POST /api/documents/upload` (STORY-010) | `20971520` (20 MiB) |
 | `ingestion` | `allowed_extensions` | Allow-listed file extensions the upload endpoint accepts (STORY-010) | `[".txt", ".pdf", ".docx", ".xlsx", ".csv"]` |
@@ -59,6 +60,7 @@ Credentials/secrets are **never** stored here, even for an "active" provider —
 | `RETRIEVAL_TOP_K` | `ConfigService` fallback for `retrieval.top_k` (STORY-023) |
 | `SAFETY_MAX_MESSAGE_LENGTH` | `ConfigService` fallback for `safety.max_message_length` (STORY-036) |
 | `SAFETY_RATE_LIMIT_RPM` | `ConfigService` fallback for `safety.rate_limit.requests_per_minute` |
+| `SAFETY_ORG_RATE_LIMIT_RPM` | `ConfigService` fallback for `safety.rate_limit.org_requests_per_minute` (STORY-041) |
 | `INGESTION_MAX_UPLOAD_SIZE_BYTES`, `INGESTION_ALLOWED_EXTENSIONS` | `ConfigService` fallback for `ingestion.max_upload_size_bytes`/`ingestion.allowed_extensions` (STORY-010) |
 | `INGESTION_CHUNK_SIZE`, `INGESTION_CHUNK_OVERLAP` | `ConfigService` fallback for `ingestion.chunking.chunk_size`/`chunk_overlap` (STORY-015); per-file-type overrides are `system_config`-only |
 | `CONFIG_CACHE_TTL_SECONDS` | `ConfigService` in-process cache TTL (seconds) — also documented as `system_config.config_cache_ttl_seconds`'s default |

@@ -4,9 +4,9 @@
 
 The framework for the checks an inbound chat message passes before retrieval and generation (plan §4.6): a
 Chain of Responsibility that runs handlers in order and stops at the first one that rejects the message. So
-far there are the framework and the first five handlers: schema validation, sanitization, PII masking,
-prompt-injection screening and content moderation. The others are STORY-041 and STORY-042, and the chat endpoint
-doesn't use the pipeline until STORY-044, so **messages are not checked yet**.
+far there are the framework and the first six handlers: schema validation, sanitization, PII masking,
+prompt-injection screening, content moderation and rate limiting. Intent classification is STORY-042, and the chat
+endpoint doesn't use the pipeline until STORY-044, so **messages are not checked yet**.
 
 ## Interfaces / contracts
 
@@ -211,7 +211,55 @@ Known limits:
 - A message about the user's own distress (OpenAI's `self-harm/intent`) gets the same rejection as any other, without
   a pointer to help.
 
+### Rate limiting
+
+`RateLimitHandler(limiter)`, in `backend/app/domain/safety/rate_limit.py`, rejects a message with the code
+`rate_limited` if its user or org has sent too many recently. The user is told which of the two it was, and the
+log says so too. The handler doesn't look at the text.
+
+- `IRateLimiter` — ABC with `async acquire(org_id, user_id) -> ExhaustedLimit | None`. It counts one message, or
+  returns the limit that is used up (`USER` or `ORG`).
+- `RateLimiterError` — a limit is misconfigured or couldn't be checked. Its message is safe to log.
+- `RedisRateLimiter(client, config_service)` (`backend/app/infrastructure/rate_limit/redis_rate_limiter.py`) — the
+  implementation. Give it the shared client of `get_redis_client()`, which uses `REDIS_URL`.
+
+**Token buckets:** a bucket holds one minute's worth of messages and refills steadily. With a limit of 60, a user
+can send 60 messages at once and then one per second. So in the first minute after a pause, up to twice the limit
+can pass; over a longer time the limit holds.
+
+**Two limits:** each user has a bucket, and all users of an org share another one. A message needs a token from
+both, and a rejected message takes none, so a user who keeps trying after a rejection doesn't use up the org's
+limit. The two limits are separate settings, because with the same number the org's limit would always be
+reached first or at the same time, and the user's would do nothing. A user is limited per org. A user without an
+org is an org of their own (`org_id_for`), so only the lower limit matters for them.
+
+**Concurrency:** both buckets are checked and changed in one Lua script, which Redis runs without interruption, with
+Redis's own clock. So the limit is exact across requests and processes.
+
+**Keys:** `safety:rate_limit:{<org_id>}:user:<user_id>` and `safety:rate_limit:{<org_id>}:org`. They expire 60 s
+after the last accepted message, when the bucket would be full again. The braces keep both on one node of a Redis
+Cluster.
+
+**If Redis is unavailable, the message is stopped** with `RateLimiterError`, after at most 2 s. Letting messages
+through would gain nothing: authentication reads the token blacklist from the same Redis, so requests fail there
+already.
+
+**Changing a limit** applies without a restart, once `ConfigService`'s cache has expired. Both limits are read at
+every message. One that isn't a whole number of at least 1 raises `RateLimiterError`, so it stops all messages.
+
+For STORY-044:
+
+- Respond to `rate_limited` with a 429 and to `RateLimiterError` with a 503. The time until the next token is not
+  available for a `Retry-After` header.
+- Only messages that reach this handler count. In the plan's order it comes after moderation, so messages rejected
+  earlier, and the calls to the moderation provider, are not limited. The handler can also be put first.
+
 ## Config knobs
+
+- `safety.rate_limit.requests_per_minute` (env fallback `SAFETY_RATE_LIMIT_RPM`) — the limit per user.
+- `safety.rate_limit.org_requests_per_minute` (env fallback `SAFETY_ORG_RATE_LIMIT_RPM`) — the limit for all users
+  of an org together.
+- `REDIS_URL` (env only) — where the buckets are.
 
 - `safety.moderation.active` (env fallback `SAFETY_MODERATION_ACTIVE`) — the moderation provider. Only `openai` exists.
 - `OPENAI_MODERATION_API_KEY` (env only) — the key for `OpenAIModerationProvider`. It is required: there is no
@@ -222,17 +270,19 @@ Known limits:
 `escape_html` is a constructor argument, not a config key: whether it is needed depends on the code that uses the text.
 
 The order of the handlers is security-relevant (masking has to come before anything that sends the text
-elsewhere), so it is set in code. `safety.rate_limit` belongs to STORY-041; see
+elsewhere), so it is set in code. Defaults are in
 [docs/reference/configuration.md](../reference/configuration.md).
 
 ## Testing
 
 - Location: `backend/tests/unit/domain/safety/` (`test_pipeline.py`, `test_schema_validation.py`,
-  `test_sanitization.py`, `test_pii_masking.py`, `test_prompt_injection.py`, `test_moderation.py`), and for
-  moderation also `backend/tests/unit/infrastructure/moderation/` and
-  `backend/tests/unit/core/test_moderation_provider_factory.py`
+  `test_sanitization.py`, `test_pii_masking.py`, `test_prompt_injection.py`, `test_moderation.py`,
+  `test_rate_limit.py`), for moderation also `backend/tests/unit/infrastructure/moderation/` and
+  `backend/tests/unit/core/test_moderation_provider_factory.py`, and for the rate limit also
+  `backend/tests/unit/infrastructure/rate_limit/` and `backend/tests/integration/safety/`
 - Run with: `pytest tests/unit/domain/safety tests/unit/infrastructure/moderation
-  tests/unit/core/test_moderation_provider_factory.py` from `backend/`
+  tests/unit/infrastructure/rate_limit tests/unit/core/test_moderation_provider_factory.py` from `backend/`, and
+  `pytest tests/integration/safety`, which needs Docker
 - Schema validation: valid messages up to the limit, every rejection code, that a later handler isn't called
   after a rejection, and that the text isn't quoted in the rejection or the log.
 - Sanitization: control and invisible characters, Unicode normalization, characters that must be kept, HTML
@@ -247,6 +297,9 @@ elsewhere), so it is set in code. `safety.rate_limit` belongs to STORY-041; see
 - Moderation: blocked and allowed messages and a failing provider in the real runner; the OpenAI provider with a mocked
   HTTP transport (every category, malformed responses, errors, retry, time limits, no key or text in errors); and the
   factory. Nothing calls the real API.
+- Rate limiting: against a real Redis, bursts within and beyond the limit, concurrent messages, refilling, both
+  limits, separate users and orgs, a changed limit and the expiry; without one, the config, invalid limits, and a
+  Redis that is unreachable or doesn't answer.
 - `test_pii_masking.py` needs spaCy's native libraries. Windows Smart App Control or a similar policy can block
   them ("An Application Control policy has blocked this file"); run the tests in a Linux container then.
 - The framework, with fake handlers: order, passing on the returned context, rejection by the first, a middle and the
@@ -262,3 +315,4 @@ elsewhere), so it is set in code. `safety.rate_limit` belongs to STORY-041; see
 - STORY-039 — `PromptInjectionHandler`, `InjectionDetector` and `PatternInjectionDetector`.
 - STORY-040 — `ContentModerationHandler`, `IModerationProvider`, `ModerationProviderFactory` and
   `OpenAIModerationProvider`.
+- STORY-041 — `RateLimitHandler`, `IRateLimiter` and `RedisRateLimiter`.
