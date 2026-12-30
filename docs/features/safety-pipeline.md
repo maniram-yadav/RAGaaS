@@ -4,8 +4,8 @@
 
 The framework for the checks an inbound chat message passes before retrieval and generation (plan §4.6): a
 Chain of Responsibility that runs handlers in order and stops at the first one that rejects the message. So
-far there are the framework and the first two handlers, schema validation and sanitization. The others are
-STORY-038 to STORY-042, and the chat endpoint doesn't use the pipeline until STORY-044, so **messages are not checked
+far there are the framework and the first three handlers: schema validation, sanitization and PII masking. The
+others are STORY-039 to STORY-042, and the chat endpoint doesn't use the pipeline until STORY-044, so **messages are not checked
 yet**.
 
 ## Interfaces / contracts
@@ -84,6 +84,61 @@ Not covered: letters of other scripts that look like Latin ones (Cyrillic `а`),
 selectors are left alone. Removing tag characters turns the flags of England, Scotland and Wales into a plain
 black flag.
 
+### PII masking
+
+`PiiMaskingHandler()`, in `backend/app/domain/safety/pii_masking.py`, replaces personal data and secrets in the
+text and records what kind it replaced. It never rejects a message. It has to run after sanitization, which
+removes invisible characters that could hide a secret, and before anything that logs, stores or sends the text.
+
+Import it from its module. It is not exported from `app.domain.safety`, because importing Presidio also loads
+spaCy, which takes seconds, and the rest of the package doesn't need it.
+
+| Category | What is found |
+|---|---|
+| `email` | Addresses, also in internal domains such as `bob@files.corp.internal` |
+| `phone` | Numbers with a `+` prefix, and valid national numbers of the US, UK, Germany, India and Brazil that have at least 10 digits and separators. With a word like "phone" or "call" shortly before, plain digits and shorter numbers too |
+| `card_number` | Numbers with the prefix, length and grouping of a card brand and a valid Luhn checksum |
+| `api_key` | Keys with a known prefix (OpenAI style, Stripe, GitHub, GitLab, Slack, AWS, Google, SendGrid, Hugging Face, npm), JWTs, bearer tokens, PEM private keys, and values after a label such as `api key:` or `client_secret=` |
+| `password` | The value after `password:`, `DB_PASSWORD=`, "password is" and similar, and the password in a URL |
+
+**Masking format:** a value becomes `***MASKED***`. A known key prefix stays, because it says which kind of key
+it was and nothing about its value: `sk-live-***MASKED***`. Overlapping matches are masked as one, in the
+category that comes first in the code's list (password, API key, card number, email, phone).
+
+**Audit trail:** `MessageContext.masked_entities` gets one entry per category, in the shape of
+`Message.masked_entities_json`: `[{"category": "email", "count": 2}]`. It has no values, positions or lengths.
+An empty list means that nothing was found, and `None` that the message was not checked. **Nothing is stored
+yet**: STORY-044 has to copy the list into `Message.masked_entities_json`, and use the masked text everywhere.
+
+**If the search fails**, `PiiMaskingError` stops the message. It names the type of the original error but not
+its text, which could quote the message.
+
+**Presidio without NER.** The plan says "regex + NER". This handler uses Presidio's recognizers (patterns, Luhn
+check, phone numbers) but no language model, so names, places and organizations are **not** masked. The
+categories of this story all have a recognizable form or a label, which a general model doesn't label, and
+masking the name in "Who is Jane Smith?" would break the question. It also means nothing has to be
+downloaded. Two parts of Presidio are avoided on purpose:
+
+- `AnalyzerEngine` downloads a missing model when it is created, and its context check logs words around a match,
+  and part of the match, at debug level.
+- `EmailRecognizer` downloads a list of domain suffixes, and ignores addresses in internal domains.
+
+`presidio-anonymizer` is not used either: joining overlaps and keeping prefixes is a few lines of code.
+
+The search runs in a thread, since it is CPU-bound. A message at the default limit of 4000 characters that is
+nothing but phone numbers took about 1 s; ordinary questions take milliseconds.
+
+Known limits:
+
+- A password with spaces is only masked completely if it is quoted. Otherwise only its first word is.
+- A secret with neither a known form nor a label ("try hunter2") is not found, and labels are only
+  recognized in English.
+- National phone numbers of other countries are not found without the `+` prefix.
+- When in doubt it masks: a word after `password:` is masked even if it isn't a password, and so is any
+  punctuation attached to it.
+
+To detect something else, add a recognizer to `_RECOGNIZERS`; its key is the category.
+
 ## Config knobs
 
 - `safety.max_message_length` (env fallback `SAFETY_MAX_MESSAGE_LENGTH`) — the `max_length` of both
@@ -98,12 +153,17 @@ elsewhere), so it is set in code. The other `safety.*` keys belong to STORY-040 
 ## Testing
 
 - Location: `backend/tests/unit/domain/safety/` (`test_pipeline.py`, `test_schema_validation.py`,
-  `test_sanitization.py`)
+  `test_sanitization.py`, `test_pii_masking.py`)
 - Run with: `pytest tests/unit/domain/safety` from `backend/`
 - Schema validation: valid messages up to the limit, every rejection code, that a later handler isn't called
   after a rejection, and that the text isn't quoted in the rejection or the log.
 - Sanitization: control and invisible characters, Unicode normalization, characters that must be kept, HTML
   with and without escaping, and text that is empty or too long afterwards.
+- PII masking: every category, several secrets and overlaps in one message, ordinary numbers and questions that
+  must stay as they are, that raw values are in neither the audit data, the log, the `repr` nor an error, that
+  nothing uses the network, and the time for repetitive text. All secrets are made up.
+- `test_pii_masking.py` needs spaCy's native libraries. Windows Smart App Control or a similar policy can block
+  them ("An Application Control policy has blocked this file"); run the tests in a Linux container then.
 - The framework, with fake handlers: order, passing on the returned context, rejection by the first, a middle and the
   last handler, an exception in a handler, a handler used without a runner, concurrent messages, and that the
   text stays out of the log and the `repr`.
@@ -113,3 +173,4 @@ elsewhere), so it is set in code. The other `safety.*` keys belong to STORY-040 
 - STORY-035 — `PipelineHandler`, `MessageContext`, `Rejection` and `SafetyPipelineRunner`.
 - STORY-036 — `SchemaValidationHandler`.
 - STORY-037 — `SanitizationHandler`.
+- STORY-038 — `PiiMaskingHandler`.
