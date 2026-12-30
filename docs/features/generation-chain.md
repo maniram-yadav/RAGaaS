@@ -1,0 +1,69 @@
+# Generation chain
+
+## Overview
+
+Answers a question from retrieved chunks: retrieve → prompt → LLM → parse Markdown → cite sources, assembled
+as a LangChain (LCEL) chain. This implements plan §4.4 for text documents. Nothing in the app calls it yet; the
+chat endpoint (STORY-023) is the first planned consumer.
+
+## Interfaces / contracts
+
+All are exported from `app.domain.generation`.
+
+- `GenerationChainBuilder(retriever, llm_provider)` — takes an [`IRetriever`](retrieval.md) and an
+  [`ILLMProvider`](llm-providers.md). `.with_citations()` adds the citation step, `.with_prompt(template)`
+  replaces the prompt (it must take `context` and `question`), `.build()` returns the chain.
+- `GenerationRequest` — chain input: `question`, `filters` and `top_k`.
+- `GeneratedAnswer` — chain output: `markdown`, `sources` (every chunk the model was given) and `citations`
+  (the ones the answer cites).
+- `Citation` — `number`, the `n` of the answer's `[n]` markers, and its `chunk`.
+- `MarkdownOutputParser` — repairs the model's Markdown. Raises `InvalidMarkdownError` if there is no content.
+
+```python
+llm_provider = await get_llm_provider_factory().get()
+chain = GenerationChainBuilder(retriever, llm_provider).with_citations().build()
+answer = await chain.ainvoke(GenerationRequest(question, ChunkFilter(org_id=user.org_id), top_k=5))
+```
+
+### Behaviour worth knowing
+
+- **Use `.with_citations()` for anything shown to users.** Without it, `[n]` markers are neither checked nor
+  explained, and `citations` is always empty.
+- **Tenant isolation:** `filters` is a required `ChunkFilter`, which can't be built without an `org_id`. Take it
+  from the authenticated user, never from the request.
+- **Citations:** markers that match no source are removed, and a "Sources" section lists the cited files and
+  pages. This proves that a cited source exists, not that it supports the statement.
+- **An answer that cites nothing** is still returned, because "the sources do not say" is a valid answer. It ends
+  with a note saying that no sources were cited, `citations` is empty, and a warning is logged.
+- With no matching chunks the LLM is still called, and told that no sources were found.
+- **Repairs:** missing space after a heading or list marker, unicode bullets, a missing or mismatched table
+  delimiter row, unclosed code blocks, and an answer wrapped in a Markdown code block. Ambiguous text such as
+  `#1` or `-5` is left alone, and so are code blocks. Tables whose rows don't start with `|` are not repaired.
+- The chain is async only and does not stream. Retriever and LLM provider errors reach the caller unchanged.
+- The prompt tells the model to ignore instructions inside sources. That is no real defence against prompt
+  injection through an uploaded document.
+
+## Config knobs
+
+None of its own. The LLM provider it is given has [its own](llm-providers.md#config-knobs). `top_k` has no
+default and no config key; the caller must supply it.
+
+See [docs/reference/configuration.md](../reference/configuration.md) for the full precedence rule.
+
+## Testing
+
+Run from `backend/`. No network or Docker needed:
+
+```
+pytest tests/unit/domain/generation -q
+```
+
+- `test_chain.py` — the full chain over a fake retriever and LLM provider: cited Markdown answer, prompt
+  contents, tenant filter, optional steps, error propagation.
+- `test_markdown.py` — each repair, checked with a real Markdown parser (`markdown-it-py`), and what must stay
+  unchanged.
+- `test_citations.py` — source list, unknown and grouped markers, code and links, unsafe file names.
+
+## Story references
+
+- STORY-021 — `GenerationChainBuilder`, `MarkdownOutputParser`, citations.

@@ -9,3 +9,7 @@ class LLMProviderError(Exception):
     The message is safe to log or store: implementations must never include
     credentials, prompt content or raw vendor error text.
     """
+
+
+class InvalidMarkdownError(Exception):
+    """Raised when an LLM's output can't be turned into a Markdown answer."""

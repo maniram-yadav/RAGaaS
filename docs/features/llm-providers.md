@@ -3,8 +3,8 @@
 ## Overview
 
 Generates text from a prompt behind one swappable interface. This implements the `ILLMProvider` part of plan
-§4.4, with OpenAI as the first provider. Nothing in the app calls it yet; the generation chain (STORY-021)
-is the first planned consumer.
+§4.4, with OpenAI as the first provider. The [generation chain](generation-chain.md) is its first
+consumer.
 
 ## Interfaces / contracts
 

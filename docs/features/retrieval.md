@@ -3,8 +3,8 @@
 ## Overview
 
 Finds the stored chunks most relevant to a question, behind one swappable interface. This implements the
-semantic part of plan §4.3. Nothing in the app calls it yet; the generation chain (STORY-021) and the chat
-endpoint (STORY-023) are the planned consumers. Hybrid search and re-ranking are not built.
+semantic part of plan §4.3. The [generation chain](generation-chain.md) uses it; no endpoint does until
+the chat endpoint (STORY-023). Hybrid search and re-ranking are not built.
 
 ## Interfaces / contracts
 
