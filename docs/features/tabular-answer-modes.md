@@ -30,6 +30,8 @@ In `app.domain.processing`:
   - `skipped_cells` counts cells left out of a sum or average because they aren't numbers, such as "N/A".
   - `scores` is only set by row search. The rows are then the closest ones, best first, **not proven matches**, and
     `row_count` is just their number. Don't present either as exact.
+  - `source_columns` names the columns the result comes from, see [Source columns](#source-columns). An answerer must set
+    it itself: left out, it reads as "whole rows were counted".
 - `UnresolvedPart(text, reason)` — a part of the question that couldn't be used, with a reason that can be shown to the user.
 - `SerializedRowRetriever(store, embedding_provider, vector_store, max_rows=20)` — the row search.
 - `RowIndexer(document_repository, tabular_store, embedding_provider, vector_store).index(document)` — makes the rows
@@ -67,6 +69,27 @@ RowLookupAnswerer(store, FilterExtractor(llm))
 - **Failures:** an embedding or vector store outage reaches the caller. If the LLM can't read the conditions, the result is
   unresolved with "Please try again", since `IRetriever` has no error for that. If the selection itself fails, only text
   documents are used and a warning is logged.
+
+### Source columns
+
+`TabularAnswer.source_columns` becomes `table.columns` in the
+[chat response](chat-endpoint.md#sources-from-spreadsheets). It is in the order of the table, and differs from `columns`,
+which are the columns the result was made with or shows:
+
+| Result | `source_columns` |
+|---|---|
+| Sum, average, count of a column | that column |
+| Count of rows | empty |
+| Listed rows | the selected columns, without those only used as a condition |
+| Row search | the selected columns, although whole rows are shown |
+
+- The selection doesn't say which columns are only conditions. For listed rows, a column with a condition counts as asked for
+  if the question names it outside of the words quoted for its conditions: "list the **region** and revenue of orders in
+  North". Asking without the name ("*when* were the orders after March placed?") isn't noticed, and the column is left out.
+  If the LLM quotes too few words ("South" of "in the South region"), the column is kept.
+- It is empty if a list was only asked for by a condition, as in "which orders have revenue over 1000?" with just Revenue
+  selected.
+- Row search applies no conditions, so it keeps every selected column, including Date for "late deliveries in March".
 
 ### Limits of chat
 
@@ -189,7 +212,7 @@ From `backend/`:
 - `pytest tests/unit/domain/retrieval/test_tabular_retriever.py -q` — choice of mode, several files, filters, low
   confidence, failures, file names in questions, and the fallback to text documents.
 - `pytest tests/integration/chat/test_spreadsheet_chat.py -q` (needs Docker) — upload a CSV, ask, and get the complete
-  Markdown answer, for both modes; also made-up numbers, unsupported questions, streaming, and other orgs. The bodies of
+  Markdown answer, for both modes; the `table` of the sources, for CSV and Excel; also made-up numbers, unsupported questions, streaming, and other orgs. The bodies of
   the background tasks are awaited directly instead of going through Celery.
 
 The LLM is scripted and embeddings are fakes that compare words. The tests prove how their results are checked and used,
@@ -200,3 +223,4 @@ not how well a real model reads a question or recognizes similar meaning.
 - STORY-031 — `TabularAnswerer`, `RowLookupAnswerer`, `FilterExtractor`.
 - STORY-032 — `SerializedRowRetriever`, `RowIndexer`, `TabularAnswer.scores`.
 - STORY-033 — `TabularRetriever`, `TableResult`, `TabularFirstRetriever`, and their use in chat.
+- STORY-033A — `TabularAnswer.source_columns`.

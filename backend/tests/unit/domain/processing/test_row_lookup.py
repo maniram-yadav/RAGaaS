@@ -147,6 +147,7 @@ async def test_total_revenue_in_march(sales: _File) -> None:
         row_count=3,
         aggregation=Aggregation(SUM, "Revenue"),
         value=50.3,  # exactly, although 0.1 + 0.2 + 50.0 isn't as floats
+        source_columns=("Revenue",),
     )
 
 
@@ -271,6 +272,126 @@ async def test_rows_are_listed_with_the_selected_columns(sales: _File) -> None:
         {"Region": "South", "Revenue": 7000.0, "Units": None},
     )
     assert (answer.row_count, answer.aggregation, answer.value) == (2, None, None)
+
+
+@pytest.mark.parametrize("options", [{}, {"max_loaded_rows": 0}])
+@pytest.mark.parametrize(
+    ("question", "columns", "aggregation", "conditions", "expected"),
+    [
+        (
+            "Total revenue in South",
+            ["Region", "Revenue"],
+            Aggregation(SUM, "Revenue"),
+            [("in South", "Region", "eq", "South")],
+            ("Revenue",),
+        ),
+        # The computed column is a source even if it is filtered too.
+        (
+            "Average revenue over 100",
+            ["Revenue"],
+            Aggregation(AVG, "Revenue"),
+            [("over 100", "Revenue", "gt", 100)],
+            ("Revenue",),
+        ),
+        (
+            "Count of units in South",
+            ["Region", "Units"],
+            Aggregation(COUNT, "Units"),
+            [("in South", "Region", "eq", "South")],
+            ("Units",),
+        ),
+        (
+            "How many rows in South",
+            ["Region"],
+            Aggregation(COUNT),
+            [("in South", "Region", "eq", "South")],
+            (),
+        ),
+    ],
+)
+async def test_a_value_comes_from_the_computed_column(
+    sales: _File,
+    options: dict[str, Any],
+    question: str,
+    columns: list[str],
+    aggregation: Aggregation,
+    conditions: list[tuple[Any, ...]],
+    expected: tuple[str, ...],
+) -> None:
+    """STORY-033A, computed with pandas and by the store."""
+    answer = await sales.ask(
+        question, columns, aggregation, {"conditions": conditions}, **options
+    )
+
+    assert answer.is_answered, answer.unresolved
+    assert answer.source_columns == expected
+    assert answer.columns == tuple(columns)
+
+
+@pytest.mark.parametrize(
+    ("question", "columns", "conditions", "expected"),
+    [
+        ("Show units and revenue", ["Revenue", "Units"], [], ("Revenue", "Units")),
+        (
+            "List revenue and units in the South region",
+            ["Region", "Revenue", "Units"],
+            [("in the South region", "Region", "eq", "South")],
+            ("Revenue", "Units"),
+        ),
+        # Asked for as well as filtered, by its name or the last word of it.
+        (
+            "List region and revenue for units over 1",
+            ["Region", "Revenue", "Units"],
+            [("units over 1", "Units", "gt", 1)],
+            ("Region", "Revenue"),
+        ),
+        (
+            "List the region and revenue of orders in South",
+            ["Region", "Revenue"],
+            [("in South", "Region", "eq", "South")],
+            ("Region", "Revenue"),
+        ),
+        (
+            "Show the dates and units after 15 March 2024",
+            ["Order Date", "Units"],
+            [("after 15 March 2024", "Order Date", "gt", "2024-03-15")],
+            ("Order Date", "Units"),
+        ),
+        # Nothing but the condition is named.
+        ("Which orders are in South", ["Region"], [("in South", "Region", "eq", "South")], ()),
+    ],
+)
+async def test_listed_rows_come_from_the_columns_asked_for(
+    sales: _File,
+    question: str,
+    columns: list[str],
+    conditions: list[tuple[Any, ...]],
+    expected: tuple[str, ...],
+) -> None:
+    """STORY-033A. The rows themselves still show every selected column."""
+    reply = {"conditions": conditions, "irrelevant": ["orders"]}
+
+    answer = await sales.ask(question, columns, None, reply)
+
+    assert answer.is_answered, answer.unresolved
+    assert answer.source_columns == expected
+    assert answer.columns == tuple(columns)
+
+
+async def test_a_longer_column_name_does_not_name_a_shorter_one() -> None:
+    file = _File(
+        {None: {"Order Date": ["2024-01-01"], "Date": ["2024-03-05"]}},
+        {"Order Date": "datetime", "Date": "datetime"},
+    )
+
+    answer = await file.ask(
+        "Show the order date in March 2024",
+        ["Order Date", "Date"],
+        None,
+        {"conditions": [("in March 2024", "Date", "eq", "2024-03")]},
+    )
+
+    assert (answer.row_count, answer.source_columns) == (1, ("Order Date",))
 
 
 async def test_long_lists_are_cut_but_counted() -> None:

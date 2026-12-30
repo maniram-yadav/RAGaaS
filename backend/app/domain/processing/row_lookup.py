@@ -10,7 +10,7 @@ Not re-exported by `app.domain.processing`, for the same reason as
 from __future__ import annotations
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -21,6 +21,7 @@ import pandas as pd
 from app.domain.processing.column_profile import TabularColumnProfile
 from app.domain.processing.column_selection import AnswerMode, ColumnSelection
 from app.domain.processing.filter_extraction import Condition, FilterExtractor, PartialDate
+from app.domain.processing.question_words import question_words, stems_of
 from app.domain.processing.tabular_answer import (
     TabularAnswer,
     TabularAnswerer,
@@ -118,8 +119,12 @@ class RowLookupAnswerer(TabularAnswerer):
             filters = await _to_filters(extracted.conditions, all_columns, table, is_small)
             row_count = total if is_small else await table.count(filters)
             if row_count <= self._max_loaded_rows:
-                return _compute(await table.rows(filters), selection, filters)
-            return await _compute_in_store(table, selection, columns, filters, row_count)
+                answer = _compute(await table.rows(filters), selection, filters)
+            else:
+                answer = await _compute_in_store(table, selection, columns, filters, row_count)
+            return replace(
+                answer, source_columns=_source_columns(question, selection, extracted.conditions)
+            )
         except _Unanswerable as exc:
             return TabularAnswer(
                 table_name=selection.table_name,
@@ -147,6 +152,43 @@ def _check_columns_are_used(selection: ColumnSelection, conditions: Sequence[Con
                 for column in unused
             )
         )
+
+
+def _source_columns(
+    question: str, selection: ColumnSelection, conditions: Sequence[Condition]
+) -> tuple[str, ...]:
+    """Return the columns the result comes from, without those only used as a condition.
+
+    The selection doesn't say which those are. A column with a condition is also
+    asked for if the question names it outside of its conditions, as in "list the
+    region and revenue of orders in North".
+    """
+    if selection.aggregation is not None:
+        column = selection.aggregation.column
+        return () if column is None else (column,)
+
+    words = [word.stem for word in question_words(question)]
+    for condition in conditions:
+        _blank_out(words, [word.stem for word in question_words(condition.text)])
+    names = {column: stems_of(column) for column in selection.columns}
+    # Longest first, so that "order date" doesn't name a column "Date" as well.
+    longest_first = sorted(names, key=lambda column: len(names[column]), reverse=True)
+    named = {column for column in longest_first if _blank_out(words, names[column])}
+    # The last word says what a column holds: "dates" asks for "Order Date".
+    named |= {column for column, stems in names.items() if stems and stems[-1] in words}
+    filtered = {condition.column for condition in conditions}
+    return tuple(c for c in selection.columns if c not in filtered or c in named)
+
+
+def _blank_out(words: list[str], wanted: Sequence[str]) -> bool:
+    """Replace every occurrence of `wanted` in `words` by blanks; returns whether there was one."""
+    size = len(wanted)
+    found = False
+    for start in range(len(words) - size + 1 if size else 0):
+        if words[start : start + size] == list(wanted):
+            words[start : start + size] = [""] * size
+            found = True
+    return found
 
 
 # --- Conditions to filters ----------------------------------------------------

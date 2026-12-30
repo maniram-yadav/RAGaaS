@@ -3,6 +3,7 @@ import { memo, useEffect, useRef } from "react";
 import { Button } from "../../../components/ui/Button";
 import type { Turn } from "../types";
 import { Markdown } from "./Markdown";
+import { SpreadsheetBadge, isCitedSpreadsheet } from "./SpreadsheetBadge";
 
 /** How far from the bottom, in pixels, still counts as reading the newest text. */
 const NEAR_BOTTOM = 48;
@@ -50,6 +51,7 @@ export function MessageList({ turns, onRetry }: { turns: Turn[]; onRetry: () => 
 }
 
 const TurnView = memo(function TurnView({ turn, onRetry }: { turn: Turn; onRetry?: () => void }) {
+  const spreadsheets = turn.sources.filter(isCitedSpreadsheet);
   return (
     <div className="space-y-4">
       <article
@@ -59,7 +61,18 @@ const TurnView = memo(function TurnView({ turn, onRetry }: { turn: Turn; onRetry
         {turn.question}
       </article>
       <article aria-label="Answer" className="space-y-3">
-        {turn.answer ? <Markdown>{turn.answer}</Markdown> : null}
+        {turn.answer ? (
+          <Markdown spreadsheet={spreadsheets.length > 0}>{turn.answer}</Markdown>
+        ) : null}
+        {spreadsheets.length > 0 ? (
+          <ul aria-label="Spreadsheets used" className="space-y-2">
+            {spreadsheets.map((source) => (
+              <li key={source.number}>
+                <SpreadsheetBadge source={source} />
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {turn.status === "streaming" ? (
           <p className="text-sm text-neutral-600">
             {turn.answer ? "Writing…" : "Searching your documents…"}

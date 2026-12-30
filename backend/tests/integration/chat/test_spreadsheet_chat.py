@@ -10,6 +10,8 @@ words instead of meanings.
 from __future__ import annotations
 
 import re
+from datetime import date
+from io import BytesIO
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -17,8 +19,11 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
+from openpyxl import Workbook
 
 from app.core.embedding_provider_factory import get_embedding_provider_factory
+from app.core.repository_factory import get_repository_factory
+from app.domain.chat import Message, MessageRole
 from app.domain.ingestion.entities import Document
 from app.infrastructure.db.postgres.user_repository import PostgresUserRepository
 from app.main import app
@@ -72,10 +77,11 @@ def chat(
 
 
 async def _upload(
-    chat: AsyncClient, headers: dict[str, str], filename: str, content: str
+    chat: AsyncClient, headers: dict[str, str], filename: str, content: str | bytes
 ) -> dict[str, Any]:
+    body = content.encode() if isinstance(content, str) else content
     response = await chat.post(
-        "/api/documents/upload", headers=headers, files={"file": (filename, content.encode())}
+        "/api/documents/upload", headers=headers, files={"file": (filename, body)}
     )
     assert response.status_code == 201, response.text
     document_id = response.json()["id"]
@@ -91,9 +97,48 @@ async def _ask(chat: AsyncClient, headers: dict[str, str], question: str) -> dic
     return dict(response.json()["message"])
 
 
-def _expect_sum_in_march(llm: SpreadsheetChatLLM) -> None:
+def _workbook() -> bytes:
+    """The orders of `CSV` as one sheet of two."""
+    workbook = Workbook()
+    orders = workbook.active
+    orders.title = "Orders 2024"
+    header, *lines = (line.split(",") for line in CSV.splitlines())
+    orders.append(header)
+    for order, day, region, revenue, remark in lines:
+        orders.append([int(order), date.fromisoformat(day), region, float(revenue), remark])
+    workbook.create_sheet("Notes").append(["Topic"])
+    workbook["Notes"].append(["none"])
+    file = BytesIO()
+    workbook.save(file)
+    return file.getvalue()
+
+
+async def _tables_everywhere(
+    chat: AsyncClient, headers: dict[str, str], question: str
+) -> list[dict[str, Any] | None]:
+    """Ask with and without streaming, and return the `table` of every source.
+
+    All three places that return a message must agree on it.
+    """
+    plain = (
+        await chat.post("/api/chat/message", headers=headers, json={"message": question})
+    ).json()
+    url = f"/api/chat/{plain['conversation_id']}/message/stream"
+    streamed = await chat.post(url, headers=headers, json={"message": question})
+    name, done = parse_events(streamed.text)[-1]
+    assert name == "done"
+    history = await chat.get(f"/api/conversations/{plain['conversation_id']}", headers=headers)
+    _, first, _, second = history.json()["messages"]
+    assert (first, second) == (plain["message"], done["message"])
+
+    tables = [source["table"] for source in first["sources"]]
+    assert tables == [source["table"] for source in second["sources"]]
+    return tables
+
+
+def _expect_sum_in_march(llm: SpreadsheetChatLLM, table: str = "orders") -> None:
     llm.selection = {
-        "table": "orders",
+        "table": table,
         "columns": ["Date", "Region", "Revenue"],
         "mode": "analytical",
         "aggregation": ("sum", "Revenue"),
@@ -267,3 +312,84 @@ async def test_the_streaming_endpoint_gives_the_same_answer_once_it_is_checked(
     assert [name for name, _ in events] == ["conversation", "done"]
     assert events[-1][1]["message"]["content_markdown"] == plain["content_markdown"]
     assert plain["content_markdown"].startswith("It was 0.3.")
+
+
+@pytest.mark.parametrize(
+    ("filename", "label", "sheet"),
+    [("orders.csv", "orders", None), ("orders.xlsx", "orders: Orders 2024", "Orders 2024")],
+)
+async def test_sources_name_the_sheet_and_columns_of_the_answer(
+    chat: AsyncClient,
+    user_repository: PostgresUserRepository,
+    llm: SpreadsheetChatLLM,
+    filename: str,
+    label: str,
+    sheet: str | None,
+) -> None:
+    """STORY-033A, for both answer modes and all three ways to get a message."""
+    headers = await _login(user_repository, f"org-{uuid4()}")
+    await _upload(chat, headers, filename, CSV if sheet is None else _workbook())
+
+    # Row lookup, a value: neither of the filtered columns. Asked twice.
+    _expect_sum_in_march(llm, label)
+    _expect_sum_in_march(llm, label)
+    assert await _tables_everywhere(chat, headers, TOTAL_IN_MARCH) == [
+        {"sheet": sheet, "columns": ["Revenue"]}
+    ]
+
+    # Row lookup, a list of rows.
+    llm.selection = {
+        "table": label,
+        "columns": ["Order", "Region", "Remark"],
+        "mode": "analytical",
+        "aggregation": None,
+    }
+    in_south = {"conditions": [("in the South region", "Region", "eq", "South")]}
+    llm.conditions += [in_south, in_south]
+    question = "List the order and remark in the South region"
+    assert await _tables_everywhere(chat, headers, question) == [
+        {"sheet": sheet, "columns": ["Order", "Remark"]}
+    ]
+
+    # Row search: whole rows are shown, but only one column was selected.
+    llm.selection = {
+        "table": label,
+        "columns": ["Remark"],
+        "mode": "descriptive",
+        "aggregation": None,
+    }
+    assert await _tables_everywhere(chat, headers, LATE) == [
+        {"sheet": sheet, "columns": ["Remark"]}
+    ]
+
+
+async def test_sources_that_are_no_spreadsheet_or_stored_earlier_have_no_table(
+    chat: AsyncClient,
+    user_repository: PostgresUserRepository,
+    llm: SpreadsheetChatLLM,
+) -> None:
+    """STORY-033A."""
+    org_id = f"org-{uuid4()}"
+    headers = await _login(user_repository, org_id)
+    fact = "The warranty of the Zephyr kettle lasts 27 months."
+    await _upload(chat, headers, "kettle.txt", fact)
+    llm.write = lambda prompt: "It lasts 27 months [1]."
+    question = "How long is the warranty of the kettle?"
+    assert await _tables_everywhere(chat, headers, question) == [None]
+
+    body = (
+        await chat.post("/api/chat/message", headers=headers, json={"message": question})
+    ).json()
+    old_source = {key: v for key, v in body["message"]["sources"][0].items() if key != "table"}
+    repositories = app.dependency_overrides[get_repository_factory]()
+    await (await repositories.get_conversation_repository()).add_message(
+        org_id,
+        Message(
+            UUID(body["conversation_id"]), MessageRole.ASSISTANT, "Old", sources_json=[old_source]
+        ),
+    )
+
+    history = await chat.get(f"/api/conversations/{body['conversation_id']}", headers=headers)
+
+    assert history.status_code == 200, history.text
+    assert history.json()["messages"][-1]["sources"] == [{**old_source, "table": None}]

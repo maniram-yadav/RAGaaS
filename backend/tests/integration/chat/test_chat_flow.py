@@ -144,7 +144,7 @@ async def test_upload_ask_answer_history(
     )
     [source] = answer["sources"]
     assert (source["document_id"], source["source"]) == (document["id"], "kettle.txt")
-    assert (source["number"], source["cited"]) == (1, True)
+    assert (source["number"], source["cited"], source["table"]) == (1, True, None)
     assert answer["tokens_used"] == 321
     assert answer["latency_ms"] >= 0
 

@@ -23,6 +23,7 @@ from app.domain.generation import (
     LLMProviderError,
 )
 from app.domain.processing import ChunkFilter, EmbeddingProviderError, VectorStoreError
+from app.domain.retrieval import RetrievedChunk, TableResult
 
 logger = logging.getLogger(__name__)
 
@@ -221,7 +222,8 @@ def _sources_json(answer: GeneratedAnswer) -> list[dict[str, Any]]:
     """Describe every chunk the model was given, in prompt order.
 
     `number` is the `n` of the answer's `[n]` markers. The chunk's text is left
-    out: it would keep document content alive in the chat history.
+    out: it would keep document content alive in the chat history. Answers stored
+    before STORY-033A have no `table`.
     """
     cited = {citation.number for citation in answer.citations}
     return [
@@ -233,6 +235,14 @@ def _sources_json(answer: GeneratedAnswer) -> list[dict[str, Any]]:
             "source": chunk.source,
             "page": chunk.page,
             "score": chunk.score,
+            "table": _table_json(chunk),
         }
         for number, chunk in enumerate(answer.sources, start=1)
     ]
+
+
+def _table_json(chunk: RetrievedChunk) -> dict[str, Any] | None:
+    """Name the sheet and columns a result comes from; `None` if it isn't from a spreadsheet."""
+    if not isinstance(chunk, TableResult):
+        return None
+    return {"sheet": chunk.answer.table_name, "columns": list(chunk.answer.source_columns)}

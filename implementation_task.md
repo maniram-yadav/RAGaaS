@@ -805,9 +805,42 @@ This backlog turns `RAG_as_a_Service_Project_Plan.md` into a sequence of impleme
 
 ---
 
+### STORY-033A — Table provenance in chat sources
+**Epic/Phase:** Phase 2
+**Depends on:** STORY-023, STORY-024A, STORY-033
+
+**Goal:** The chat API says which sheet and columns a spreadsheet answer came from, so STORY-034 can show a "from spreadsheet X, column Y" badge.
+
+**Context:** Sub-story inserted before STORY-034. STORY-033 knows the sheet and columns of an answer, but `sources` drops them, and row search does not keep the columns that were selected.
+
+**Scope of work:**
+- Add an optional `table` to each entry of a message's `sources`: `{sheet: string | null, columns: string[]}`. `sheet` is `null` for a CSV file. `table` is `null` for a source that is not a spreadsheet, so a non-null `table` marks a tabular source.
+- `columns` holds the columns the answer comes from, in table order:
+  - Computed value (sum, average, ...): only the column it was computed from. It is empty if whole rows were counted.
+  - Row lookup: the columns that were asked for.
+  - Row search: the columns that STORY-030's selection picked, not every column of the table.
+  - Columns used only to filter rows are left out in every case.
+- Carry this from the tabular answerers through retrieval and generation to `sources_json` and `SourceResponse`, for both answer modes.
+- Messages stored before this story have no `table` and must still load, with `table: null`.
+
+**Out of scope:** any frontend work (STORY-034), setting or returning `intent` (STORY-042), changing how columns are selected or how answers are computed or worded.
+
+**Interfaces/contracts touched:** `TabularAnswer`, `SerializedRowRetriever`, `TabularRetriever`, `ChatService`, `SourceResponse`.
+
+**Acceptance criteria:**
+- [ ] For both answer modes, an integration test asks a spreadsheet question and gets a source with the correct `table.sheet` and `table.columns`.
+- [ ] A computed value with a filter lists only the computed column.
+- [ ] The non-streaming response, the streaming `done` event and `GET /api/conversations/{id}` return the same `table`.
+- [ ] Sources from ordinary documents, and from messages stored without the field, have `table: null`.
+- [ ] Existing chat and tabular tests still pass.
+
+**Design pattern(s):** Strategy, Dependency Inversion.
+
+---
+
 ### STORY-034 — Frontend: tabular source UI affordances
 **Epic/Phase:** Phase 2
-**Depends on:** STORY-025, STORY-033
+**Depends on:** STORY-025, STORY-033, STORY-033A
 
 **Goal:** Chat UI renders tabular answers distinctly (table rendering, source badges indicating "from spreadsheet X, column Y").
 

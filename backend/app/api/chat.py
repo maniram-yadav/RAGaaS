@@ -66,8 +66,23 @@ class ChatMessageRequest(BaseModel):
     message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
+class SourceTableResponse(BaseModel):
+    """The part of a spreadsheet an answer comes from.
+
+    `sheet` is `null` for a CSV file. `columns` leaves out those only used to filter
+    rows, and is empty if whole rows were counted.
+    """
+
+    sheet: str | None
+    columns: list[str]
+
+
 class SourceResponse(BaseModel):
-    """A chunk the model was given; `number` is the `n` of the answer's `[n]` markers."""
+    """A chunk the model was given; `number` is the `n` of the answer's `[n]` markers.
+
+    `table` is `null` if the source isn't a spreadsheet, or if the answer was stored
+    before the field existed.
+    """
 
     number: int
     cited: bool
@@ -76,6 +91,7 @@ class SourceResponse(BaseModel):
     source: str
     page: int | None
     score: float
+    table: SourceTableResponse | None = None
 
 
 class MessageResponse(BaseModel):

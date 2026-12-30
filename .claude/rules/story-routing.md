@@ -34,13 +34,14 @@ OpenAI + later Anthropic/Azure/Ollama; `IRetriever`/`SemanticRetriever`; LCEL ge
 answer modes, which are their own agents).
 
 ## `tabular-qa-engineer`
-STORY-027, STORY-028, STORY-029, STORY-030, STORY-031, STORY-032, STORY-033
+STORY-027, STORY-028, STORY-029, STORY-030, STORY-031, STORY-032, STORY-033, STORY-033A
 
 `TabularColumnProfile` model/repo; `ColumnProfilerService`; tabular row store; column-selection
 strategy; row-lookup answerer; RAG-over-serialized-rows answerer; `TabularRetriever` +
 generation integration. Consumes `ingestion-engineer`'s Excel/Csv loaders (STORY-026) and
 `retrieval-generation-engineer`'s `ILLMProvider`/`IVectorStore`, but owns everything downstream of
-schema extraction.
+schema extraction. STORY-033A also covers the small change that exposes table provenance in the chat
+response (`app/domain/chat/`, `app/api/chat.py`).
 
 ## `safety-pipeline-engineer`
 STORY-035, STORY-036, STORY-037, STORY-038, STORY-039, STORY-040, STORY-041, STORY-042, STORY-043,
@@ -83,5 +84,5 @@ not routed here — so this agent isn't a bottleneck for routine stories.)
 
 ## Coverage check
 
-9 + 7 + 10 + 7 + 10 + 6 + 8 + 10 + 1 = 68 — every `STORY-001`…`STORY-066`, plus the sub-stories
-`STORY-024A` and `STORY-024B`, appears exactly once above.
+9 + 7 + 10 + 8 + 10 + 6 + 8 + 10 + 1 = 69 — every `STORY-001`…`STORY-066`, plus the sub-stories
+`STORY-024A`, `STORY-024B` and `STORY-033A`, appears exactly once above.

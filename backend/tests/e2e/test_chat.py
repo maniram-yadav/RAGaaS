@@ -11,7 +11,7 @@ from collections.abc import AsyncIterator, Callable
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -116,6 +116,7 @@ async def test_answer_has_markdown_sources_usage_and_latency(
             "source": "report.pdf",
             "page": 3,
             "score": 0.9,
+            "table": None,
         }
     ]
     assert message["tokens_used"] == 150
@@ -123,6 +124,22 @@ async def test_answer_has_markdown_sources_usage_and_latency(
     # `retrieval.top_k` from config, and the caller's own org.
     _, top_k, filters = vector_store.search.await_args.args
     assert (top_k, filters) == (4, ChunkFilter(org_id="org-1"))
+
+
+async def test_answers_stored_without_a_table_still_load(
+    client: AsyncClient, repository: InMemoryConversationRepository
+) -> None:
+    """STORY-033A: `sources` of answers stored before it lack the key."""
+    body = await _ask(client)
+    stored = repository.messages[UUID(body["conversation_id"])][1]
+    assert stored.sources_json is not None
+    del stored.sources_json[0]["table"]
+
+    response = await client.get(f"/api/conversations/{body['conversation_id']}")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["messages"][1] == body["message"]
+    assert body["message"]["sources"][0]["table"] is None
 
 
 async def test_a_user_without_an_org_searches_only_their_own_documents(

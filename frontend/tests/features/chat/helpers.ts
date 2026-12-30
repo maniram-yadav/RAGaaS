@@ -1,5 +1,7 @@
 import { vi } from "vitest";
 
+import type { AnswerSource } from "../../../features/chat/types";
+
 export const CONVERSATION_ID = "7f0c1c1e-0000-4000-8000-000000000001";
 
 export const json = (body: unknown, status = 200) =>
@@ -13,8 +15,8 @@ export const sse = (event: string, data: unknown) =>
 
 export const conversation = sse("conversation", { conversation_id: CONVERSATION_ID });
 export const delta = (text: string) => sse("delta", { text });
-export const done = (content_markdown: string) =>
-  sse("done", { conversation_id: CONVERSATION_ID, message: { content_markdown } });
+export const done = (content_markdown: string, sources: AnswerSource[] | null = []) =>
+  sse("done", { conversation_id: CONVERSATION_ID, message: { content_markdown, sources } });
 
 /** A streamed response the test feeds by hand. */
 export function streamedResponse() {

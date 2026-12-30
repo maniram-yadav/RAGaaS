@@ -37,6 +37,21 @@ same shape as in the history: `id`, `role`, `content_markdown`, `sources`, `toke
 - `app.api.deps.org_id_for(user)` — the tenant scope shared with the document endpoints: the user's `org_id`, or
   their own id if they have none.
 
+### Sources from spreadsheets
+
+Each entry of `sources` has a `table`. It is `null` unless the source is a spreadsheet:
+
+```json
+{"number": 1, "cited": true, "document_id": "...", "chunk_id": "...", "source": "orders.xlsx", "page": null,
+ "score": 0.9, "table": {"sheet": "Orders 2024", "columns": ["Revenue"]}}
+```
+
+- `sheet` is `null` for a CSV file.
+- `columns` are the columns the answer comes from, without those only used to filter rows. It can be empty, for example if
+  rows were counted. See [Source columns](tabular-answer-modes.md#source-columns) for the exact rules.
+- Answers stored before STORY-033A have `table: null`, even those from spreadsheets.
+- A question that no spreadsheet result could be computed for has no spreadsheet in `sources`.
+
 ### Streaming
 
 The streaming routes take the same request body and return `text/event-stream`. Each event is one `event:` line, one
@@ -116,6 +131,8 @@ pytest tests/integration/chat -q
   deleted.
 - `tests/e2e/test_chat_stream.py` — the wire format, each failure as an `error` event or status, and that a
   disconnect closes the stream.
+- `tests/integration/chat/test_spreadsheet_chat.py` — `table` in the response, the `done` event and the history, for
+  spreadsheets, text documents and answers stored without it.
 - `tests/integration/chat/test_chat_stream.py` — the same infrastructure behind a real `uvicorn` server: deltas
   arrive while the model is still generating, `done` equals the stored answer, and a disconnect stops the LLM.
 
@@ -123,4 +140,5 @@ pytest tests/integration/chat -q
 
 - STORY-023 — everything except streaming.
 - STORY-033 — answers from spreadsheets.
+- STORY-033A — `table` in `sources`.
 - STORY-024A — the streaming routes, `AnswerStream`, `ChatService.stream_message`.

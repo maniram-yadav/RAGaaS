@@ -4,7 +4,7 @@ RAGaaS (Retrieval-Augmented Generation as a Service) connects private data to LL
 storage, retrieval, and generation behind a configurable, multi-tenant backend.
 
 - Full architecture/design spec: [RAG_as_a_Service_Project_Plan.md](RAG_as_a_Service_Project_Plan.md)
-- Story-by-story backlog (68 stories, `STORY-001`…`STORY-066` plus sub-stories `STORY-024A`/`024B`): [implementation_task.md](implementation_task.md)
+- Story-by-story backlog (69 stories, `STORY-001`…`STORY-066` plus sub-stories `STORY-024A`/`024B`/`033A`): [implementation_task.md](implementation_task.md)
 - Live progress board: [docs/progress/STORY_STATUS.md](docs/progress/STORY_STATUS.md)
 - Config reference: [docs/reference/configuration.md](docs/reference/configuration.md)
 
@@ -22,7 +22,7 @@ lives in [.claude/rules/story-routing.md](.claude/rules/story-routing.md).
 | `platform-core-engineer` | 003,004,005,006,045,046,047,049,050 | Config service, DB/storage interfaces+factories, auth, Mongo/S3/GCS/Azure swap-ins, admin config API |
 | `ingestion-engineer` | 009,010,011,012,013,015,026 | Document model/upload, loaders, chunking pipeline |
 | `retrieval-generation-engineer` | 016,017,018,019,020,021,022,023,024A,048 | Embeddings, vector store, LLM providers, retriever, generation chain, chat endpoint |
-| `tabular-qa-engineer` | 027,028,029,030,031,032,033 | Column profiling, tabular store, column-selection, tabular answerers |
+| `tabular-qa-engineer` | 027,028,029,030,031,032,033,033A | Column profiling, tabular store, column-selection, tabular answerers |
 | `safety-pipeline-engineer` | 035,036,037,038,039,040,041,042,043,044 | Validation chain, PII masking, injection screening, moderation, rate limit, intent routing |
 | `billing-engineer` | 052,053,054,055,056,057 | Plans, payment providers, subscriptions/invoices, webhooks, quota metering |
 | `frontend-engineer` | 007,024,024B,025,034,051,058,062 | All Next.js work, Playwright e2e |

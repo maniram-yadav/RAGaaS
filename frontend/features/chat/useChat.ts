@@ -24,7 +24,8 @@ export function useChat() {
         if (event === "conversation") conversationId.current = data.conversation_id;
         else if (event === "delta") update((turn) => ({ answer: turn.answer + data.text }));
         else if (event === "done") {
-          update(() => ({ answer: data.message.content_markdown, status: "done" }));
+          const { content_markdown, sources } = data.message;
+          update(() => ({ answer: content_markdown, sources: sources ?? [], status: "done" }));
         }
       }
     } catch (error) {
@@ -40,7 +41,10 @@ export function useChat() {
   /** Call only while not `busy`. */
   function ask(question: string) {
     const id = crypto.randomUUID();
-    setTurns((all) => [...all, { id, question, answer: "", status: "streaming", error: null }]);
+    setTurns((all) => [
+      ...all,
+      { id, question, answer: "", sources: [], status: "streaming", error: null },
+    ]);
     void answer(id, question);
   }
 

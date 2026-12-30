@@ -24,8 +24,13 @@ from app.domain.generation import (
     InvalidMarkdownError,
     LLMProviderError,
 )
-from app.domain.processing import ChunkFilter, EmbeddingProviderError, VectorStoreError
-from app.domain.retrieval import RetrievedChunk
+from app.domain.processing import (
+    ChunkFilter,
+    EmbeddingProviderError,
+    TabularAnswer,
+    VectorStoreError,
+)
+from app.domain.retrieval import RetrievedChunk, TableResult
 from tests.fakes import InMemoryConversationRepository
 
 ORG, USER = "org-1", uuid4()
@@ -98,6 +103,7 @@ async def test_every_source_is_stored_and_the_cited_ones_are_marked(service: Cha
             "source": "report.pdf",
             "page": 3,
             "score": 0.9,
+            "table": None,
         },
         {
             "number": 2,
@@ -107,8 +113,25 @@ async def test_every_source_is_stored_and_the_cited_ones_are_marked(service: Cha
             "source": "notes.txt",
             "page": None,
             "score": 0.4,
+            "table": None,
         },
     ]
+
+
+@pytest.mark.parametrize("sheet", ["Orders", None])
+async def test_a_source_from_a_spreadsheet_names_its_sheet_and_columns(
+    service: ChatService, chain: FakeChain, sheet: str | None
+) -> None:
+    found = TabularAnswer(
+        sheet, ("Region", "Revenue"), row_count=2, value=3, source_columns=("Revenue",)
+    )
+    result = TableResult(uuid4(), uuid4(), "3", "orders.xlsx", None, 0.9, found)
+    chain.result = GeneratedAnswer("It is 3 [1].", (result,), (Citation(1, result),))
+
+    answer = await service.send_message(ORG, USER, "Q")
+
+    [source] = answer.sources_json or []
+    assert source["table"] == {"sheet": sheet, "columns": ["Revenue"]}
 
 
 async def test_unknown_usage_and_no_sources_are_stored_as_such(

@@ -20,6 +20,15 @@ const COMPONENTS: Components = {
     </div>
   ),
 };
+/** Results can have 100 rows and many columns, so they scroll in a box, also by keyboard. */
+const SPREADSHEET_COMPONENTS: Components = {
+  ...COMPONENTS,
+  table: ({ children }) => (
+    <div role="group" aria-label="Spreadsheet result" tabIndex={0} className="spreadsheet-result">
+      <table>{children}</table>
+    </div>
+  ),
+};
 const REMARK_PLUGINS: Options["remarkPlugins"] = [remarkGfm];
 const REHYPE_PLUGINS: Options["rehypePlugins"] = [rehypeHighlight];
 
@@ -28,11 +37,18 @@ const REHYPE_PLUGINS: Options["rehypePlugins"] = [rehypeHighlight];
  * document. Raw HTML stays disabled (never add `rehype-raw`), and
  * `react-markdown` drops `javascript:` and similar URLs itself.
  */
-export const Markdown = memo(function Markdown({ children }: { children: string }) {
+export const Markdown = memo(function Markdown({
+  children,
+  spreadsheet = false,
+}: {
+  children: string;
+  /** Whether the text is an answer from a spreadsheet. */
+  spreadsheet?: boolean;
+}) {
   return (
     <div className="markdown">
       <ReactMarkdown
-        components={COMPONENTS}
+        components={spreadsheet ? SPREADSHEET_COMPONENTS : COMPONENTS}
         remarkPlugins={REMARK_PLUGINS}
         rehypePlugins={REHYPE_PLUGINS}
       >

@@ -41,3 +41,20 @@
 .markdown th {
   @apply bg-neutral-50 font-medium;
 }
+.markdown .spreadsheet-result {
+  @apply max-h-96 w-fit max-w-full overflow-auto rounded-md border border-neutral-200;
+}
+.markdown .spreadsheet-result table {
+  /* Collapsed borders would scroll away from under the sticky header. */
+  @apply w-max border-separate border-spacing-0 tabular-nums;
+}
+.markdown .spreadsheet-result :is(th, td) {
+  /* Only long texts wrap, not dates; more columns than fit are scrolled to. */
+  @apply max-w-xs border-0 border-b;
+}
+.markdown .spreadsheet-result th {
+  @apply sticky top-0;
+}
+.markdown .spreadsheet-result tr:last-child td {
+  @apply border-b-0;
+}

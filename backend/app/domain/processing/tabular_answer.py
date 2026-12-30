@@ -58,6 +58,11 @@ class TabularAnswer:
     #: How similar each of `rows` is to the question (higher is closer), if they
     #: were found by meaning. Only comparable within one answer.
     scores: tuple[float, ...] = ()
+    #: The columns the result comes from, for naming its source: the one a value was
+    #: computed from, the ones the question asks for, or with `scores` all selected
+    #: ones. Unlike `columns`, it leaves out those only used in `filters`. Empty
+    #: if whole rows are counted, if there is no such column, or without a result.
+    source_columns: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.unresolved and (self.row_count is not None or self.rows or self.value is not None):

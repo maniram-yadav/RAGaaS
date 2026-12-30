@@ -132,6 +132,16 @@ async def test_a_descriptive_question_finds_the_relevant_rows_first() -> None:
     assert (answer.aggregation, answer.value, answer.filters) == (None, None, ())
 
 
+async def test_the_source_columns_are_the_selected_ones() -> None:
+    """STORY-033A: the rows are complete, but the answer comes from what was selected."""
+    orders = await _indexed({None: ORDERS})
+
+    answer = await orders.ask(columns=("city", "note"))
+
+    assert answer.source_columns == ("city", "note")
+    assert answer.columns == ("order", "city", "note")
+
+
 async def test_only_the_selected_sheet_is_searched() -> None:
     other = [{"order": 9, "note": "late delivery late delivery"}]
     orders = await _indexed({"Orders": ORDERS, "Archive": other})

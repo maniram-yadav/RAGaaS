@@ -103,6 +103,7 @@ class SerializedRowRetriever(TabularAnswerer):
             row_count=len(found),
             rows=tuple({name: rows[index].get(name) for name in columns} for index in found),
             scores=tuple(scores[index] for index in found),
+            source_columns=selection.columns,
         )
 
     async def _is_indexed(self, document_id: UUID, org_id: str, vector: Vector) -> bool:
