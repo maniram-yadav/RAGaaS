@@ -9,6 +9,7 @@ from app.domain.processing.errors import (
     VectorStoreError,
 )
 from app.domain.processing.pipeline import BaseProcessingPipeline
+from app.domain.processing.tabular_pipeline import TabularProcessingPipeline
 from app.domain.processing.text_pipeline import TextProcessingPipeline
 from app.domain.processing.vector_store import ChunkFilter, IVectorStore, ScoredChunk
 
@@ -23,6 +24,7 @@ __all__ = [
     "IVectorStore",
     "InvalidChunkingConfigError",
     "ScoredChunk",
+    "TabularProcessingPipeline",
     "TextProcessingPipeline",
     "Vector",
     "VectorDimensionMismatchError",

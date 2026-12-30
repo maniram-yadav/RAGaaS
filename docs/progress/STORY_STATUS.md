@@ -44,7 +44,7 @@ Format: `- [ ] STORY-NNN — Title — depends: ... — owner: agent-name — no
 
 ## Phase 2 — Tabular Q&A
 
-- [ ] STORY-026 — ExcelLoader + CsvLoader with schema extraction — depends: STORY-011 — owner: ingestion-engineer — note:
+- [x] STORY-026 — ExcelLoader + CsvLoader with schema extraction — depends: STORY-011 — owner: ingestion-engineer — note: built `ExcelLoader`/`CsvLoader` (shared `loaders/tabular.py`), `RawDocument.schema`, and `TabularProcessingPipeline`, which stores the schema through the new org-scoped `IDocumentRepository.update_schema`; no new config keys. `ready` spreadsheets have a schema but no vectors, so chat can't use them until STORY-033. Follow-ups: STORY-027's `TabularColumnProfile` has no sheet field although a workbook has one table per sheet; STORY-029 must get rows itself (`schema_json` holds samples only); STORY-045's Mongo repository must implement `update_schema`. See `docs/features/document-loaders.md`.
 - [ ] STORY-027 — TabularColumnProfile model + repository — depends: STORY-004, STORY-026 — owner: tabular-qa-engineer — note:
 - [ ] STORY-028 — Column profiler service (LLM-generated descriptions) — depends: STORY-019, STORY-026, STORY-027 — owner: tabular-qa-engineer — note:
 - [ ] STORY-029 — Tabular store (structured row persistence) — depends: STORY-026 — owner: tabular-qa-engineer — note:

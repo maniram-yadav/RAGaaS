@@ -63,6 +63,20 @@ class InMemoryDocumentRepository(IDocumentRepository):
         self.status_history[document_id].append(status)
         return updated
 
+    async def update_schema(
+        self, document_id: UUID, org_id: str, schema_json: dict[str, Any]
+    ) -> Document:
+        current = self._documents.get(document_id)
+        if (
+            current is None
+            or current.org_id != org_id
+            or current.status is DocumentStatus.DELETING
+        ):
+            raise DocumentNotFoundError(document_id)
+        updated = replace(current, schema_json=schema_json)
+        self._documents[document_id] = updated
+        return updated
+
     async def delete(self, document_id: UUID) -> None:
         if self._documents.pop(document_id, None) is None:
             raise DocumentNotFoundError(document_id)

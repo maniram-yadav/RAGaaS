@@ -114,7 +114,7 @@ async def test_uploads_are_processed_to_ready_by_a_worker(
     repository: InMemoryDocumentRepository,
     tmp_path: Path,
 ) -> None:
-    """AC1 for all three types, through the real `.delay()` and a real worker."""
+    """AC1 for every text type, through the real `.delay()` and a real worker."""
     monkeypatch.setattr(
         ingestion_tasks,
         "get_config_service",
@@ -156,6 +156,17 @@ async def test_uploads_are_processed_to_ready_by_a_worker(
                 DocumentStatus.READY,
             ]
             assert vector_store.chunks_of(UUID(body["id"]))
+
+        # Spreadsheets get a schema, visible through the API, instead of chunks.
+        for filename in ("sample.csv", "sample.xlsx"):
+            body = await _upload(client, filename, (FIXTURES_DIR / filename).read_bytes())
+            assert body["schema_json"] is None
+
+            assert await _wait_until_done(client, body["id"]) == "ready"
+            processed = (await client.get(f"/api/documents/{body['id']}")).json()
+            (table, *_) = processed["schema_json"]["tables"]
+            assert table["columns"][0]["name"] == "product"
+            assert vector_store.chunks_of(UUID(body["id"])) == []
 
 
 async def test_upload_queues_the_document_exactly_once(client: AsyncClient) -> None:

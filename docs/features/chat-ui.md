@@ -32,8 +32,8 @@ arrive as Markdown with its sources. Implements the chat part of plan §9 in `fr
 - **Conversations are not listed or reopened.** Reloading starts a new one; the earlier ones stay stored.
 - **Uploads** are sent one at a time. After 100% the server still has to store the file.
 - **Status:** the list is polled while a document is being processed, after 2 s at first and at most every 10 s.
-- **`.xlsx` and `.csv`** are accepted, as by the backend, but end as "Processing failed" until STORY-026 adds their
-  loaders. The API does not return `error_reason`, so the page cannot say why a document failed.
+- **`.xlsx` and `.csv`** become ready, but answers can't use them until STORY-033: only their schema is stored so far.
+- **Failure reasons:** the API does not return `error_reason`, so the page cannot say why a document failed.
 
 ## Config knobs
 

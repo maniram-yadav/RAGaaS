@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 from collections.abc import AsyncIterator, Iterator
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -36,6 +37,7 @@ from app.core.settings import get_settings
 from app.core.storage_factory import StorageFactory
 from app.core.vector_store_factory import VectorStoreFactory
 from app.domain.ingestion.entities import Document, DocumentStatus
+from app.domain.ingestion.loaders import LoaderFactory
 from app.domain.processing import ChunkFilter, EmbeddingProviderError, IEmbeddingProvider
 from app.domain.users.entities import User
 from app.infrastructure.db.postgres.document_repository import PostgresDocumentRepository
@@ -232,6 +234,24 @@ async def test_uploaded_documents_become_ready(
             assert document.status is DocumentStatus.READY
             assert document.error_reason is None
             assert await _stored_payloads(qdrant, document)
+
+
+async def test_the_schema_of_an_uploaded_spreadsheet_is_persisted(
+    worker_app: Celery,
+    client: AsyncClient,
+    repository: PostgresDocumentRepository,
+    qdrant: AsyncQdrantClient,
+) -> None:
+    with start_worker(worker_app, perform_ping_check=False):
+        for filename in ("sample.csv", "sample.xlsx"):
+            content = (FIXTURES_DIR / filename).read_bytes()
+
+            document = await _upload_and_wait(client, repository, filename, content)
+
+            assert document.status is DocumentStatus.READY
+            loader = LoaderFactory.get_loader(document.file_type)
+            assert document.schema_json == loader.load(BytesIO(content), filename=filename).schema
+            assert await _stored_payloads(qdrant, document) == []
 
 
 async def test_an_uploaded_txt_is_queryable_in_qdrant_with_its_metadata(

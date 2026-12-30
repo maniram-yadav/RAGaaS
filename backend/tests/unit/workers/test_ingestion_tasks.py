@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -17,6 +18,7 @@ import pytest
 from app.core.config import ConfigService
 from app.core.settings import Settings
 from app.domain.ingestion.entities import Document, DocumentStatus
+from app.domain.ingestion.loaders import LoaderFactory
 from app.domain.processing import (
     DocumentChunk,
     EmbeddingProviderError,
@@ -151,6 +153,53 @@ def test_document_goes_from_uploaded_through_processing_to_ready(
 
     assert repository.status_history[document.id] == [UPLOADED, PROCESSING, READY]
     assert vector_store.chunks_of(document.id)
+
+
+@pytest.mark.parametrize("filename", ["sample.csv", "sample.xlsx"])
+def test_a_spreadsheet_becomes_ready_with_its_schema_and_no_vectors(
+    monkeypatch: pytest.MonkeyPatch,
+    repository: InMemoryDocumentRepository,
+    storage: AsyncMock,
+    vector_store: InMemoryVectorStore,
+    filename: str,
+) -> None:
+    # Extracting a schema must not need a configured embedding provider.
+    unconfigured = AsyncMock(side_effect=EmbeddingProviderError("OPENAI_API_KEY is not set"))
+    monkeypatch.setattr(
+        ingestion_tasks,
+        "get_embedding_provider_factory",
+        lambda: SimpleNamespace(get=unconfigured),
+    )
+    content = (FIXTURES_DIR / filename).read_bytes()
+    storage.read.return_value = content
+    document = _create(repository, filename)
+
+    _run(document)
+
+    assert repository.status_history[document.id] == [UPLOADED, PROCESSING, READY]
+    loaded = LoaderFactory.get_loader(document.file_type).load(BytesIO(content), filename=filename)
+    assert loaded.schema is not None
+    assert loaded.schema["tables"]
+    assert _reload(repository, document).schema_json == loaded.schema
+    assert vector_store.stored == {}
+
+
+def test_a_spreadsheet_deleted_while_processing_is_not_failed(
+    repository: InMemoryDocumentRepository, storage: AsyncMock, dead_letters: MagicMock
+) -> None:
+    document = _create(repository, "a.csv")
+
+    async def _read(uri: str) -> bytes:
+        await repository.update_status(document.id, DocumentStatus.DELETING)
+        return b"a,b\n1,2\n"
+
+    storage.read.side_effect = _read
+
+    _run(document)
+
+    stored = _reload(repository, document)
+    assert (stored.status, stored.schema_json) == (DocumentStatus.DELETING, None)
+    dead_letters.assert_not_called()
 
 
 def test_a_transient_failure_is_retried_until_ready(

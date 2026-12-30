@@ -6,6 +6,7 @@ criterion. Reuses STORY-004's `postgres_sessionmaker` test harness.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from uuid import uuid4
 
 import pytest
@@ -146,6 +147,37 @@ async def test_error_reason_is_stored_and_cleared_by_the_next_status(
 async def test_update_status_missing_document_raises(repo: PostgresDocumentRepository) -> None:
     with pytest.raises(DocumentNotFoundError):
         await repo.update_status(uuid4(), DocumentStatus.READY)
+
+
+@pytest.mark.asyncio
+async def test_update_schema_replaces_the_schema_and_nothing_else(
+    repo: PostgresDocumentRepository, uploader_id: object
+) -> None:
+    created = await repo.create(_make_document(uploader_id, schema_json={"old": True}))
+    schema = {"tables": [{"name": None, "columns": [{"name": "a", "sample_values": [1, None]}]}]}
+
+    updated = await repo.update_schema(created.id, created.org_id, schema)
+
+    assert updated == replace(created, schema_json=schema)
+    assert await repo.get_by_id(created.id) == updated
+
+
+@pytest.mark.asyncio
+async def test_update_schema_refuses_another_orgs_deleted_and_missing_documents(
+    repo: PostgresDocumentRepository, uploader_id: object
+) -> None:
+    created = await repo.create(_make_document(uploader_id))
+    with pytest.raises(DocumentNotFoundError):
+        await repo.update_schema(created.id, "another-org", {"tables": []})
+    with pytest.raises(DocumentNotFoundError):
+        await repo.update_schema(uuid4(), created.org_id, {"tables": []})
+    await repo.update_status(created.id, DocumentStatus.DELETING)
+    with pytest.raises(DocumentNotFoundError):
+        await repo.update_schema(created.id, created.org_id, {"tables": []})
+
+    stored = await repo.get_by_id(created.id)
+    assert stored is not None
+    assert stored.schema_json is None
 
 
 @pytest.mark.asyncio

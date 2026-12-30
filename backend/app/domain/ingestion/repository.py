@@ -14,6 +14,7 @@ by `org_id` — no query here may cross tenant boundaries.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from typing import Any
 from uuid import UUID
 
 from app.domain.ingestion.entities import Document, DocumentStatus
@@ -55,6 +56,17 @@ class IDocumentRepository(ABC):
             app.domain.ingestion.errors.DocumentNotFoundError: if
                 `document_id` doesn't exist, or is being deleted and `status`
                 isn't `DocumentStatus.DELETING`.
+        """
+
+    @abstractmethod
+    async def update_schema(
+        self, document_id: UUID, org_id: str, schema_json: dict[str, Any]
+    ) -> Document:
+        """Replace the document's `schema_json` and return the stored entity.
+
+        Raises:
+            app.domain.ingestion.errors.DocumentNotFoundError: if `org_id` has
+                no document `document_id`, or it is being deleted.
         """
 
     @abstractmethod

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from typing import Any
 from uuid import UUID
 
@@ -29,9 +30,11 @@ from app.domain.ingestion.entities import Document, DocumentStatus
 from app.domain.ingestion.errors import DocumentNotFoundError, UnsupportedFileTypeError
 from app.domain.ingestion.repository import IDocumentRepository
 from app.domain.processing import (
+    BaseProcessingPipeline,
     ChunkingSettings,
     EmbeddingProviderError,
     InvalidChunkingConfigError,
+    TabularProcessingPipeline,
     TextProcessingPipeline,
     VectorDimensionMismatchError,
     VectorStoreError,
@@ -64,6 +67,20 @@ async def _build_pipeline() -> TextProcessingPipeline:
     )
 
 
+async def _build_tabular_pipeline() -> TabularProcessingPipeline:
+    return TabularProcessingPipeline(
+        storage_service=await get_storage_factory().get_storage_service(),
+        document_repository=await get_repository_factory().get_document_repository(),
+    )
+
+
+#: File types that need another pipeline than `_build_pipeline`'s text one.
+_PIPELINE_BUILDERS: dict[str, Callable[[], Awaitable[BaseProcessingPipeline[Any]]]] = {
+    ".xlsx": _build_tabular_pipeline,
+    ".csv": _build_tabular_pipeline,
+}
+
+
 async def _process(document_id: UUID) -> None:
     repository = await get_repository_factory().get_document_repository()
     try:
@@ -72,7 +89,8 @@ async def _process(document_id: UUID) -> None:
         logger.info("Document %s was deleted while queued, skipping processing", document_id)
         return
     try:
-        pipeline = await _build_pipeline()
+        build_pipeline = _PIPELINE_BUILDERS.get(document.file_type, _build_pipeline)
+        pipeline = await build_pipeline()
         await pipeline.run(document)
         await repository.update_status(document_id, DocumentStatus.READY)
     except Exception:
@@ -157,7 +175,7 @@ class ProcessDocumentTask(DeadLetterTask):
     **RETRY_KWARGS,
 )
 def process_document(document_id: str) -> None:
-    """Chunk, embed and store the document, updating its status throughout."""
+    """Run the pipeline for the document's type, updating its status throughout."""
     run_async(_process(UUID(document_id)))
 
 

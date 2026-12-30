@@ -10,6 +10,7 @@ STORY-010's scope (the upload endpoint is the first consumer).
 
 from __future__ import annotations
 
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select, update
@@ -89,6 +90,26 @@ class PostgresDocumentRepository(IDocumentRepository):
         )
         if status != DocumentStatus.DELETING:
             statement = statement.where(DocumentModel.status != DocumentStatus.DELETING.value)
+        async with self._sessionmaker() as session:
+            row = (await session.scalars(statement)).one_or_none()
+            if row is None:
+                raise DocumentNotFoundError(document_id)
+            await session.commit()
+            return _to_entity(row)
+
+    async def update_schema(
+        self, document_id: UUID, org_id: str, schema_json: dict[str, Any]
+    ) -> Document:
+        statement = (
+            update(DocumentModel)
+            .where(
+                DocumentModel.id == document_id,
+                DocumentModel.org_id == org_id,
+                DocumentModel.status != DocumentStatus.DELETING.value,
+            )
+            .values(schema_json=schema_json)
+            .returning(DocumentModel)
+        )
         async with self._sessionmaker() as session:
             row = (await session.scalars(statement)).one_or_none()
             if row is None:

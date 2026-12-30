@@ -1,0 +1,5 @@
+product,units,price,in_stock,launched,zip_code,notes,grade
+Desk,10,199.50,true,2024-01-15,02134,,1
+Chair,25,49.99,false,2024-02-20,10001,,A
+"Lamp, small",,15,true,2024-03-05,94105,,2.5
+Desk,10,N/A,true,,60601,,B

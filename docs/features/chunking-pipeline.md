@@ -6,7 +6,8 @@ Turns an uploaded text/PDF/DOCX file into clean, page-aware text chunks in the b
 stores them in the vector store, implementing plan §4.2 (Processing Module) and the Template Method entry of plan §5. `POST /api/documents/upload`
 queues the `ingestion.process_document` Celery task, which runs the shared extract → transform → load
 skeleton and moves `Document.status` from `uploaded` through `processing` to `ready`, or to `failed`.
-`ready` means the document's chunks are stored and searchable. The embedding and vector store interfaces are
+For text, PDF and DOCX, `ready` means the chunks are stored and searchable. Spreadsheets take a separate pipeline that
+stores their schema only. The embedding and vector store interfaces are
 described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
 
 ## Interfaces / contracts
@@ -19,6 +20,11 @@ described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
   `page` for citations and no overlap crosses a page break. `load()` embeds the chunks with
   `IEmbeddingProvider.embed_documents`, deletes the document's old vectors, then calls `IVectorStore.upsert`.
   Both collaborators are constructor arguments; the worker resolves them through their factories.
+- `TabularProcessingPipeline` (STORY-026) — for `.xlsx`/`.csv`. `transform()` returns the loader's
+  [schema](document-loaders.md#the-tabular-schema); `load()` stores it as `Document.schema_json` through
+  `IDocumentRepository.update_schema`. It needs no embedding provider or vector store.
+- `app.workers.ingestion_tasks._PIPELINE_BUILDERS` — file types that don't use the text pipeline. Another pipeline
+  is one new entry.
 - `DocumentChunk` — `document_id`, `org_id`, `index`, `content`, `source`, `page` (PDF only), and a
   deterministic `id` (UUIDv5 of document id + index), so reprocessing overwrites instead of duplicating.
 - `ChunkingConfig` / `ChunkingSettings` — validated size/overlap, with per-file-type lookup;
@@ -57,8 +63,8 @@ described in [embeddings-and-vectorstore.md](embeddings-and-vectorstore.md).
 - Until the worker notices, usually moments later, a deleted document's chunks can briefly be searchable. They stay
   until the [cleanup](document-upload.md#cleaning-up-vectors-of-deleted-documents) is run if the worker process dies
   in that moment, if the database can't be read then, or if both the vector store and the broker are down.
-- `.xlsx`/`.csv` uploads are accepted but end up `failed`: they have no loader until STORY-026. That story
-  must also give them their own pipeline, or they would be treated as plain text.
+- **A `ready` spreadsheet can't answer questions yet.** Only its schema is stored; storing and searching rows is
+  STORY-029 to STORY-033. Spreadsheets uploaded before STORY-026 are `failed` and must be uploaded again.
 - A document with no extractable text (e.g. a scanned PDF) becomes `ready` with zero chunks and a
   worker warning.
 
@@ -84,10 +90,11 @@ pytest tests/integration/documents/test_upload_processing.py -q   # requires Doc
 
 - `tests/unit/domain/processing/` — exact chunk count/size/overlap, per-type config, the `.txt`/`.pdf`/
   `.docx` loader fixtures, page numbers, cleaning, step order, embedding and storing, stale chunk removal.
+- `tests/unit/domain/processing/test_tabular_pipeline.py` — storing and replacing a schema, deleted document.
 - `tests/unit/workers/test_ingestion_tasks.py`, `test_async_bridge.py` — status transitions, retry,
   terminal failure and dead-lettering, error reasons, unsupported type, deletion before and during processing,
   config fallback.
-- `tests/e2e/test_document_processing.py` — upload → `ready` for all three types through the real endpoint
+- `tests/e2e/test_document_processing.py` — upload → `ready` for all five types through the real endpoint
   and a real embedded worker on an in-memory broker; also enqueue-once, rejected upload, broker down.
 - `tests/integration/documents/test_upload_processing.py` — the same flow over real Redis, Postgres and Qdrant
   with a fake embedding provider: a `.txt` upload is found in Qdrant by its own text with the right metadata,
@@ -99,4 +106,5 @@ To run a worker locally: `celery -A app.workers.celery_app worker` (from `backen
 
 - STORY-015 — `BaseProcessingPipeline`, `TextProcessingPipeline`, `process_document`, upload wiring.
 - STORY-018 — `TextProcessingPipeline.load()` embeds and stores chunks; `Document.error_reason`.
+- STORY-026 — `TabularProcessingPipeline` and the pipeline choice per file type.
 - Fix outside the backlog — no vectors are left when a document is deleted during processing.
