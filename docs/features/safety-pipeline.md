@@ -4,8 +4,8 @@
 
 The framework for the checks an inbound chat message passes before retrieval and generation (plan §4.6): a
 Chain of Responsibility that runs handlers in order and stops at the first one that rejects the message. So
-far there is the framework and the first check, schema validation. The other handlers are STORY-037 to
-STORY-042, and the chat endpoint doesn't use the pipeline until STORY-044, so **messages are not checked
+far there are the framework and the first two handlers, schema validation and sanitization. The others are
+STORY-038 to STORY-042, and the chat endpoint doesn't use the pipeline until STORY-044, so **messages are not checked
 yet**.
 
 ## Interfaces / contracts
@@ -51,12 +51,44 @@ be the first handler. It checks the text with Pydantic and rejects it with one o
 It passes on the text without the whitespace around it, as `ChatMessageRequest` in `app/api/chat.py` already
 does. That request model also refuses empty and malformed text, with a 422, but has no maximum length.
 
-Control characters, including NUL, are not rejected here: removing them is sanitization (STORY-037).
+Control characters, including NUL, are not rejected here: sanitization removes them.
+
+### Sanitization
+
+`SanitizationHandler(max_length=4000, *, escape_html=False)`, in `backend/app/domain/safety/sanitization.py`,
+is meant to run directly after schema validation, so that every later check sees the clean text. In order, it:
+
+1. Turns every kind of line break (CRLF, CR, vertical tab, form feed, NEL, U+2028, U+2029) into a newline.
+2. Removes all other control characters except tab, and invisible characters that can hide text or reorder its
+   display: zero-width space, soft hyphen, byte order mark, bidirectional controls, annotation and tag characters.
+3. Replaces full-width, half-width and styled forms (`ｉｇｎｏｒｅ`, `𝐢𝐠𝐧𝐨𝐫𝐞`) with the ordinary characters.
+4. Removes zero-width joiners and non-joiners at the start or end of the text or next to an ASCII character.
+   Elsewhere they stay, because emoji and Persian and Indic words need them.
+5. Normalizes to NFC.
+
+**Why not NFKC:** it changes meaning. `10²` would become `102`. Only the forms in step 3 are folded.
+
+**Text that is empty or too long afterwards** is rejected with `message_empty` or `message_too_long`: the
+result goes through `SchemaValidationHandler` again. Removal can empty a text, and NFC lengthens a few
+characters. Give both handlers the same `max_length`.
+
+**HTML is not escaped by default.** The plan says to escape "if rendered", and nothing inserts this text into
+HTML as it is: the chat UI shows the question as a React text node, which React escapes, and renders the answer
+with `react-markdown` with raw HTML disabled. Escaping here would show users `R&amp;D`, and give the LLM,
+retrieval and the stored message something other than what the user wrote. So **the clean text can still
+contain HTML**, and whatever renders it has to escape it. For a consumer that inserts the text into HTML
+unescaped, `escape_html=True` escapes `& < > " '`, as the last step. The limit applies to the text before
+escaping, since that is what the user typed.
+
+Not covered: letters of other scripts that look like Latin ones (Cyrillic `а`), circled letters, and variation
+selectors are left alone.
 
 ## Config knobs
 
-- `safety.max_message_length` (env fallback `SAFETY_MAX_MESSAGE_LENGTH`) — the handler's `max_length`.
-  Whoever builds the handler has to read it and pass it in; nothing does so until STORY-044.
+- `safety.max_message_length` (env fallback `SAFETY_MAX_MESSAGE_LENGTH`) — the `max_length` of both
+  handlers. Whoever builds them has to read it and pass it in; nothing does so until STORY-044.
+
+`escape_html` is a constructor argument, not a config key: whether it is needed depends on the code that uses the text.
 
 The order of the handlers is security-relevant (masking has to come before anything that sends the text
 elsewhere), so it is set in code. The other `safety.*` keys belong to STORY-040 and STORY-041; see
@@ -64,10 +96,13 @@ elsewhere), so it is set in code. The other `safety.*` keys belong to STORY-040 
 
 ## Testing
 
-- Location: `backend/tests/unit/domain/safety/` (`test_pipeline.py`, `test_schema_validation.py`)
+- Location: `backend/tests/unit/domain/safety/` (`test_pipeline.py`, `test_schema_validation.py`,
+  `test_sanitization.py`)
 - Run with: `pytest tests/unit/domain/safety` from `backend/`
 - Schema validation: valid messages up to the limit, every rejection code, that a later handler isn't called
   after a rejection, and that the text isn't quoted in the rejection or the log.
+- Sanitization: control and invisible characters, Unicode normalization, characters that must be kept, HTML
+  with and without escaping, and text that is empty or too long afterwards.
 - The framework, with fake handlers: order, passing on the returned context, rejection by the first, a middle and the
   last handler, an exception in a handler, a handler used without a runner, concurrent messages, and that the
   text stays out of the log and the `repr`.
@@ -76,3 +111,4 @@ elsewhere), so it is set in code. The other `safety.*` keys belong to STORY-040 
 
 - STORY-035 — `PipelineHandler`, `MessageContext`, `Rejection` and `SafetyPipelineRunner`.
 - STORY-036 — `SchemaValidationHandler`.
+- STORY-037 — `SanitizationHandler`.
