@@ -49,10 +49,10 @@ those call the backend and keep the token pair in httpOnly cookies. No backend c
 
 ### For later portal stories
 
-- Next does not re-run a layout on client-side navigation. A page or handler that loads tenant data must
-  handle a `401` itself; call `refreshSession()` and retry.
-- Browser code cannot attach the access token, so calls to other backend endpoints (chat, documents) need a
-  server-side hop that reads `ragaas_access`. This story does not provide one.
+- Next does not re-run a layout on client-side navigation, so a page that loads tenant data must handle a
+  `401` itself.
+- Browser code cannot attach the access token. Call other backend endpoints with `apiFetch`, which also
+  handles the `401`; see [api-access.md](api-access.md).
 
 ## Config knobs
 

@@ -5,12 +5,15 @@ Self-registers under `"openai"` in `app.core.llm_provider_factory`.
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from typing import Any
 
 import httpx
 import openai
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_openai import ChatOpenAI
+from openai.types.chat import ChatCompletionChunk
 from pydantic import SecretStr
 
 from app.core.llm_provider_factory import register_llm_provider
@@ -65,13 +68,7 @@ class OpenAIProvider(ILLMProvider):
         temperature: float | None = None,
         max_tokens: int | None = None,
     ) -> LLMResponse:
-        overrides: dict[str, Any] = {}
-        if temperature is not None:
-            overrides["temperature"] = temperature
-        if max_tokens is not None:
-            overrides["max_tokens"] = max_tokens
-
-        message = await self._invoke(prompt, overrides)
+        message = await self._invoke(prompt, _overrides(temperature, max_tokens))
         text = message.content
         if not isinstance(text, str) or not text.strip():
             # E.g. a refusal, the content filter, or a limit hit before any output.
@@ -79,6 +76,32 @@ class OpenAIProvider(ILLMProvider):
             raise LLMProviderError(f"OpenAI returned no text (finish_reason={finish_reason})")
         usage = message.usage_metadata if isinstance(message, AIMessage) else None
         return LLMResponse(text, usage["total_tokens"] if usage else None)
+
+    async def stream(
+        self,
+        prompt: str,
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> AsyncGenerator[str | LLMResponse, None]:
+        text = ""
+        tokens_used: int | None = None
+        finish_reason: str | None = None
+        async with aclosing(self._stream(prompt, _overrides(temperature, max_tokens))) as chunks:
+            async for chunk in chunks:
+                if chunk.usage:
+                    tokens_used = chunk.usage.total_tokens
+                for choice in chunk.choices:  # none in the chunk reporting the usage
+                    finish_reason = choice.finish_reason or finish_reason
+                    if choice.delta.content:
+                        text += choice.delta.content
+                        yield choice.delta.content
+        if finish_reason is None:
+            # The connection was closed early, so the text may be cut off anywhere.
+            raise LLMProviderError("OpenAI ended the stream before the response was complete")
+        if not text.strip():
+            raise LLMProviderError(f"OpenAI returned no text (finish_reason={finish_reason})")
+        yield LLMResponse(text, tokens_used)
 
     async def _invoke(self, prompt: str, overrides: dict[str, Any]) -> BaseMessage:
         """Call the model, converting SDK errors to `LLMProviderError`.
@@ -93,8 +116,48 @@ class OpenAIProvider(ILLMProvider):
             reason = _describe(exc)
         raise LLMProviderError(f"OpenAI generation request failed: {reason}")
 
+    async def _stream(
+        self, prompt: str, overrides: dict[str, Any]
+    ) -> AsyncGenerator[ChatCompletionChunk, None]:
+        """Stream from the model, converting errors as `_invoke` does.
 
-def _describe(exc: openai.OpenAIError) -> str:
+        This uses the SDK client inside `ChatOpenAI`, because `ChatOpenAI.astream`
+        leaves the HTTP response open until garbage collection when it is closed
+        early. Once a response has started, the SDK lets connection errors
+        through as `httpx` ones.
+        """
+        params: dict[str, Any] = {
+            "model": self._model,
+            "temperature": self._client.temperature,
+            "max_tokens": self._client.max_tokens,
+            **overrides,
+        }
+        try:
+            response = await self._client.async_client.create(
+                messages=[{"role": "user", "content": prompt}],
+                stream=True,
+                stream_options={"include_usage": True},
+                **params,
+            )
+            async with response:
+                async for chunk in response:
+                    yield chunk
+            return
+        except (openai.OpenAIError, httpx.HTTPError) as exc:
+            reason = _describe(exc)
+        raise LLMProviderError(f"OpenAI generation request failed: {reason}")
+
+
+def _overrides(temperature: float | None, max_tokens: int | None) -> dict[str, Any]:
+    overrides: dict[str, Any] = {}
+    if temperature is not None:
+        overrides["temperature"] = temperature
+    if max_tokens is not None:
+        overrides["max_tokens"] = max_tokens
+    return overrides
+
+
+def _describe(exc: openai.OpenAIError | httpx.HTTPError) -> str:
     details = [type(exc).__name__]
     if isinstance(exc, openai.APIStatusError):
         details.append(f"status={exc.status_code}")

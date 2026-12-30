@@ -6,6 +6,7 @@ This backlog turns `RAG_as_a_Service_Project_Plan.md` into a sequence of impleme
 
 **Numbering & dependency rule (strict):**
 - Every story has a permanent `STORY-NNN` id, assigned in build order.
+- A sub-story inserted later takes a letter suffix (`STORY-024A`) and sorts after its base number and before the next one, so existing ids never change.
 - A story may only depend on stories with a **lower** number. A lower-numbered story must never depend on a higher-numbered one. If while implementing STORY-N you find you need something from a not-yet-built higher-numbered story, that is a signal the plan needs re-sequencing — stop and flag it, don't silently reorder.
 - "Depends on" means: must be merged/working before this story can start. Stories with no shared dependency chain (e.g., `STORY-012` and `STORY-013`) can be built in parallel by different agents/sessions.
 - Each story is scoped to be completable and independently testable/reviewable in isolation, per Single Responsibility.
@@ -557,9 +558,68 @@ This backlog turns `RAG_as_a_Service_Project_Plan.md` into a sequence of impleme
 
 ---
 
+### STORY-024A — Streaming chat answers (backend SSE)
+**Epic/Phase:** Phase 1
+**Depends on:** STORY-019, STORY-021, STORY-023
+
+**Goal:** Chat answers can be streamed as they are generated, so STORY-025 can render them incrementally.
+
+**Context:** Sub-story inserted before STORY-025, which needs streaming that STORY-019/021/023 did not build. Plan §9 calls for "server-sent events / fetch streaming".
+
+**Scope of work:**
+- Async streaming variant on `ILLMProvider` (offered as an option in STORY-019), implemented by `OpenAIProvider`, still reporting `tokens_used`.
+- Streaming path through the generation chain and `ChatService`. The complete text still goes through `MarkdownOutputParser` and the citation step before it is stored.
+- `POST /api/chat/message/stream` and `POST /api/chat/{conversation_id}/message/stream`, returning `text/event-stream` with JSON `data` for these events:
+  - `conversation` — `{conversation_id}`, sent first.
+  - `delta` — `{text}`, a piece of raw Markdown.
+  - `done` — the same body as the non-streaming endpoint's 201 response. Its message is the stored, validated answer and replaces the text built from deltas.
+  - `error` — the same body as the non-streaming endpoint's 502 response; ends the stream.
+- Failures known before streaming starts keep their normal HTTP status (401, 404, 422, 503).
+- As in STORY-023, the question is stored first and kept on failure. No partial answer is stored if generation fails or the client disconnects, and a disconnect stops the LLM call.
+
+**Out of scope:** any frontend work, changing the existing non-streaming endpoints' behavior, sending earlier messages to the model, safety pipeline (Phase 3), other LLM providers (STORY-048).
+
+**Interfaces/contracts touched:** `ILLMProvider`, `OpenAIProvider`, `GenerationChainBuilder`, `ChatService`.
+
+**Acceptance criteria:**
+- [ ] An integration test receives `conversation`, at least two `delta` events and `done`, with the first delta arriving before generation has finished.
+- [ ] The `done` message has sources and `tokens_used`, and equals the one returned by `GET /api/conversations/{id}`.
+- [ ] A failure mid-stream yields `error`; a failure or disconnect stores no assistant message.
+- [ ] Existing non-streaming chat tests still pass unchanged.
+
+**Design pattern(s):** Builder, Dependency Inversion.
+
+---
+
+### STORY-024B — Frontend: authenticated server-side API access
+**Epic/Phase:** Phase 1
+**Depends on:** STORY-010, STORY-023, STORY-024
+
+**Goal:** Browser code can call the backend's chat, conversation and document endpoints without ever seeing the access token.
+
+**Context:** Sub-story inserted before STORY-025. STORY-024 keeps the tokens in httpOnly cookies, so the browser cannot call these endpoints itself.
+
+**Scope of work:**
+- Next.js route handler(s) that read the access cookie and forward the request to the backend with a bearer token. Only an explicit allow-list of backend paths and methods (chat, conversations, documents) is reachable.
+- Request and response bodies are passed through as streams: multipart uploads are not buffered whole, and `text/event-stream` responses reach the browser incrementally. Client disconnects are propagated, and long streams are not cut off by a short total timeout.
+- State-changing requests from other sites are rejected, reusing STORY-024's check. Cookies and tokens are never forwarded to the browser or the backend beyond the bearer header.
+- Browser-side `apiFetch` helper: on a 401 it calls `refreshSession()` once and retries; if renewal fails, the user is sent to `/login`.
+
+**Out of scope:** chat or upload UI (STORY-025), backend changes, SSE parsing and rendering (STORY-025).
+
+**Acceptance criteria:**
+- [ ] A signed-in browser can list documents and conversations, and upload a document, with no token readable by page scripts.
+- [ ] A test with a fake streaming backend proves that chunks arrive before the backend response has ended.
+- [ ] An expired access token is renewed and the request retried once; a failed renewal leads to `/login`.
+- [ ] Paths outside the allow-list (including `..` and encoded variants) and cross-site writes are rejected.
+
+**Design pattern(s):** Feature-sliced architecture.
+
+---
+
 ### STORY-025 — Frontend: chat UI with streaming + Markdown rendering
 **Epic/Phase:** Phase 1
-**Depends on:** STORY-023, STORY-024
+**Depends on:** STORY-023, STORY-024, STORY-024A, STORY-024B
 
 **Goal:** Authenticated chat screen: file upload, message list, Markdown rendering, source display.
 
@@ -1326,6 +1386,7 @@ Stories with no dependency on each other can be worked simultaneously by differe
 
 - **STORY-012 / STORY-013** (Pdf/Docx loaders) — both only need STORY-011.
 - **STORY-014 / STORY-019** — worker infra vs. LLM provider, independent tracks that later converge at STORY-021+.
+- **STORY-024A / STORY-024B** — streaming backend vs. frontend API access, converging at STORY-025.
 - **STORY-036 through STORY-042** — all seven safety handlers only need STORY-035; assign to separate agents and merge into STORY-044.
 - **STORY-046 / STORY-047** — S3 vs GCS/Azure storage, both only need STORY-005.
 - **STORY-057** can run alongside Phase 5's other stories once STORY-053 lands.

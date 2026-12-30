@@ -15,6 +15,8 @@ Every route needs a bearer token.
 |---|---|
 | `POST /api/chat/message` | `201`; starts a conversation and answers |
 | `POST /api/chat/{conversation_id}/message` | `201`; answers in that conversation |
+| `POST /api/chat/message/stream` | `200`; like the first, [streamed](#streaming) |
+| `POST /api/chat/{conversation_id}/message/stream` | `200`; like the second, streamed |
 | `GET /api/conversations` | the caller's conversations, last active first, not paginated |
 | `GET /api/conversations/{id}` | one conversation with its `messages`, oldest first |
 | `DELETE /api/conversations/{id}` | `204`; also deletes the messages |
@@ -22,13 +24,47 @@ Every route needs a bearer token.
 The request body is `{"message": "..."}`. The answer is `{"conversation_id", "message"}`, where `message` has the
 same shape as in the history: `id`, `role`, `content_markdown`, `sources`, `tokens_used`, `latency_ms`, `created_at`.
 
-- `app.domain.chat.ChatService(repository, chain, top_k)` — `send_message(org_id, user_id, question, conversation_id=None)`.
+- `app.domain.chat.ChatService(repository, chain, top_k, answer_streamer=None)` —
+  `send_message(org_id, user_id, question, conversation_id=None)`, and `stream_message` with the same parameters,
+  which needs `answer_streamer`.
+- `app.domain.chat.AnswerStream` — returned by `stream_message` once the question is stored: `conversation_id` and
+  `pieces`, which yields raw text and finally the stored `Message`.
 - `app.domain.chat.ConversationService(repository)` — `list_conversations`, `get_conversation`, `delete_conversation`,
   each limited to one user's own conversations.
 - `app.domain.chat.AnswerGenerationError` — retrieval or generation failed; carries the `conversation_id`.
 - `app.api.chat` — the router. It resolves every provider and repository through its factory.
 - `app.api.deps.org_id_for(user)` — the tenant scope shared with the document endpoints: the user's `org_id`, or
   their own id if they have none.
+
+### Streaming
+
+The streaming routes take the same request body and return `text/event-stream`. Each event is one `event:` line, one
+`data:` line holding ASCII-only JSON, and a blank line:
+
+```
+event: conversation
+data: {"conversation_id": "7f0c..."}
+
+event: delta
+data: {"text": "Revenue grew "}
+
+event: delta
+data: {"text": "12% [1]."}
+
+event: done
+data: {"conversation_id": "7f0c...", "message": {"id": "...", "role": "assistant", "content_markdown": "...", ...}}
+```
+
+- `conversation` always comes first, then any number of `delta`, then exactly one `done` or `error`. A stream that
+  ends without either was cut off.
+- `delta` is the model's raw Markdown. **`done` replaces it:** its message is the stored answer, with repaired
+  Markdown, checked citations and the source list. The body is that of the non-streaming `201`.
+- `error` has the body of the non-streaming `502`. It covers every failure after the stream started, including
+  retrieval and saving the answer. If the conversation was deleted meanwhile, retrying in it gives a `404`.
+- `401`, `404`, `422` and `503` are decided before the stream starts and are ordinary JSON responses.
+- **Disconnecting** stops the LLM call and stores no answer; the question is kept. A disconnect after the model has
+  finished may come too late to prevent storing the complete answer.
+- The routes are `POST`, so browsers must read them with `fetch`; `EventSource` can't send a body.
 
 ### Behaviour worth knowing
 
@@ -44,7 +80,7 @@ same shape as in the history: `id`, `role`, `content_markdown`, `sources`, `toke
   `conversation_id`. Retry there; the question then appears twice in the history.
 - **No memory:** earlier messages are not given to the model, so "and the second one?" is not understood.
 - **No limits:** message length and request rate are unchecked until STORY-036 and STORY-041.
-- The title is the first question, shortened to 80 characters. Answers are not streamed.
+- The title is the first question, shortened to 80 characters.
 - **Deleted documents** are not used for new answers, see
   [deleting a document](document-upload.md#deleting-a-document). Stored answers keep what they quoted.
 - **Slow setup:** the OpenAI clients are rebuilt for every question. On the development machine each took about
@@ -64,7 +100,7 @@ See [docs/reference/configuration.md](../reference/configuration.md) for the ful
 Run from `backend/`. Only the last command needs Docker:
 
 ```
-pytest tests/unit/domain/chat tests/e2e/test_chat.py -q
+pytest tests/unit/domain/chat tests/e2e/test_chat.py tests/e2e/test_chat_stream.py -q
 pytest tests/integration/chat -q
 ```
 
@@ -76,7 +112,12 @@ pytest tests/integration/chat -q
   with fake embedding and LLM providers. It awaits the background task's body directly instead of using a Celery
   worker, which `tests/integration/documents/test_upload_processing.py` covers. Also asks again after the document is
   deleted.
+- `tests/e2e/test_chat_stream.py` — the wire format, each failure as an `error` event or status, and that a
+  disconnect closes the stream.
+- `tests/integration/chat/test_chat_stream.py` — the same infrastructure behind a real `uvicorn` server: deltas
+  arrive while the model is still generating, `done` equals the stored answer, and a disconnect stops the LLM.
 
 ## Story references
 
-- STORY-023 — everything above.
+- STORY-023 — everything except streaming.
+- STORY-024A — the streaming routes, `AnswerStream`, `ChatService.stream_message`.

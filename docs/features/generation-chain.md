@@ -12,7 +12,10 @@ All are exported from `app.domain.generation`.
 
 - `GenerationChainBuilder(retriever, llm_provider)` — takes an [`IRetriever`](retrieval.md) and an
   [`ILLMProvider`](llm-providers.md). `.with_citations()` adds the citation step, `.with_prompt(template)`
-  replaces the prompt (it must take `context` and `question`), `.build()` returns the chain.
+  replaces the prompt (it must take `context` and `question`), `.build()` returns the chain,
+  `.build_streaming()` its streaming variant.
+- `AnswerStreamer` — what `.build_streaming()` returns: a function from a `GenerationRequest` to an async generator
+  yielding pieces of the model's raw text, then the `GeneratedAnswer`.
 - `GenerationRequest` — chain input: `question`, `filters` and `top_k`.
 - `GeneratedAnswer` — chain output: `markdown`, `sources` (every chunk the model was given), `citations`
   (the ones the answer cites) and `tokens_used` (as reported by the LLM provider, or `None`).
@@ -39,7 +42,9 @@ answer = await chain.ainvoke(GenerationRequest(question, ChunkFilter(org_id=user
 - **Repairs:** missing space after a heading or list marker, unicode bullets, a missing or mismatched table
   delimiter row, unclosed code blocks, and an answer wrapped in a Markdown code block. Ambiguous text such as
   `#1` or `-5` is left alone, and so are code blocks. Tables whose rows don't start with `|` are not repaired.
-- The chain is async only and does not stream. Retriever and LLM provider errors reach the caller unchanged.
+- **Streaming** runs the same steps. Only the final `GeneratedAnswer` is parsed and cited, so it can differ from the
+  pieces and should replace them. Closing the generator stops the LLM call.
+- Both variants are async only. Retriever and LLM provider errors reach the caller unchanged.
 - The prompt tells the model to ignore instructions inside sources. That is no real defence against prompt
   injection through an uploaded document.
 
@@ -59,7 +64,7 @@ pytest tests/unit/domain/generation -q
 ```
 
 - `test_chain.py` — the full chain over a fake retriever and LLM provider: cited Markdown answer, prompt
-  contents, tenant filter, optional steps, error propagation.
+  contents, tenant filter, optional steps, error propagation; the streaming variant gives the same answer.
 - `test_markdown.py` — each repair, checked with a real Markdown parser (`markdown-it-py`), and what must stay
   unchanged.
 - `test_citations.py` — source list, unknown and grouped markers, code and links, unsafe file names.
@@ -68,3 +73,4 @@ pytest tests/unit/domain/generation -q
 
 - STORY-021 — `GenerationChainBuilder`, `MarkdownOutputParser`, citations.
 - STORY-023 — `GeneratedAnswer.tokens_used`.
+- STORY-024A — `build_streaming()`, `AnswerStreamer`.

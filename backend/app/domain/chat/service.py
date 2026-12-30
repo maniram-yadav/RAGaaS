@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +16,7 @@ from app.domain.chat.entities import Conversation, ConversationHistory, Message,
 from app.domain.chat.errors import AnswerGenerationError, ConversationNotFoundError
 from app.domain.chat.repository import IConversationRepository
 from app.domain.generation import (
+    AnswerStreamer,
     GeneratedAnswer,
     GenerationRequest,
     InvalidMarkdownError,
@@ -71,11 +75,26 @@ class ConversationService:
         await self._repository.delete_conversation(org_id, conversation_id)
 
 
+@dataclass(frozen=True, slots=True)
+class AnswerStream:
+    """An answer being generated in `conversation_id`, which already holds the question.
+
+    `pieces` yields parts of the model's raw Markdown, then the stored `Message`,
+    whose text is validated and replaces them. Nothing is generated until it is
+    iterated, and closing it early stops the generation without storing an answer.
+    It raises the errors of `ChatService.send_message`.
+    """
+
+    conversation_id: UUID
+    pieces: AsyncGenerator[str | Message, None]
+
+
 class ChatService:
     """Answers questions with the generation chain and records both turns.
 
     `chain` must include the citation step, and `top_k` is the number of chunks
-    each answer may be based on.
+    each answer may be based on. `answer_streamer` is the chain's streaming
+    variant, needed only for `stream_message`.
     """
 
     def __init__(
@@ -83,11 +102,13 @@ class ChatService:
         repository: IConversationRepository,
         chain: Runnable[GenerationRequest, GeneratedAnswer],
         top_k: int,
+        answer_streamer: AnswerStreamer | None = None,
     ) -> None:
         self._repository = repository
         self._conversations = ConversationService(repository)
         self._chain = chain
         self._top_k = top_k
+        self._answer_streamer = answer_streamer
 
     async def send_message(
         self, org_id: str, user_id: UUID, question: str, conversation_id: UUID | None = None
@@ -103,6 +124,56 @@ class ChatService:
                 it is deleted while the answer is being generated.
             AnswerGenerationError: if retrieval or generation fails.
         """
+        conversation_id = await self._store_question(org_id, user_id, question, conversation_id)
+
+        started = time.perf_counter()
+        try:
+            answer = await self._chain.ainvoke(self._request(org_id, question))
+        except _ANSWER_ERRORS as exc:
+            raise _answer_failed(conversation_id, exc) from exc
+        return await self._store_answer(org_id, conversation_id, answer, started)
+
+    async def stream_message(
+        self, org_id: str, user_id: UUID, question: str, conversation_id: UUID | None = None
+    ) -> AnswerStream:
+        """Like `send_message`, but return the answer while it is being generated.
+
+        The question is stored before this returns.
+
+        Raises:
+            ConversationNotFoundError: if the user has no such conversation.
+        """
+        if self._answer_streamer is None:
+            raise RuntimeError("This ChatService was built without an answer streamer")
+        conversation_id = await self._store_question(org_id, user_id, question, conversation_id)
+        pieces = self._stream_answer(self._answer_streamer, org_id, conversation_id, question)
+        return AnswerStream(conversation_id, pieces)
+
+    async def _stream_answer(
+        self, answer_streamer: AnswerStreamer, org_id: str, conversation_id: UUID, question: str
+    ) -> AsyncGenerator[str | Message, None]:
+        started = time.perf_counter()
+        answer: GeneratedAnswer | None = None
+        try:
+            async with aclosing(answer_streamer(self._request(org_id, question))) as pieces:
+                async for piece in pieces:
+                    if isinstance(piece, GeneratedAnswer):
+                        answer = piece
+                    else:
+                        yield piece
+        except _ANSWER_ERRORS as exc:
+            raise _answer_failed(conversation_id, exc) from exc
+        if answer is None:
+            raise RuntimeError("The answer streamer ended without an answer")
+        yield await self._store_answer(org_id, conversation_id, answer, started)
+
+    def _request(self, org_id: str, question: str) -> GenerationRequest:
+        return GenerationRequest(question, ChunkFilter(org_id=org_id), self._top_k)
+
+    async def _store_question(
+        self, org_id: str, user_id: UUID, question: str, conversation_id: UUID | None
+    ) -> UUID:
+        """Store the question, in a new conversation if none is given; returns its id."""
         if conversation_id is None:
             conversation = await self._repository.create_conversation(
                 Conversation(org_id=org_id, user_id=user_id, title=_title_from(question))
@@ -113,19 +184,12 @@ class ChatService:
         await self._repository.add_message(
             org_id, Message(conversation_id, MessageRole.USER, question)
         )
+        return conversation_id
 
-        started = time.perf_counter()
-        try:
-            answer = await self._chain.ainvoke(
-                GenerationRequest(question, ChunkFilter(org_id=org_id), self._top_k)
-            )
-        except _ANSWER_ERRORS as exc:
-            logger.warning(
-                "No answer for conversation %s: %s: %s", conversation_id, type(exc).__name__, exc
-            )
-            raise AnswerGenerationError(conversation_id) from exc
+    async def _store_answer(
+        self, org_id: str, conversation_id: UUID, answer: GeneratedAnswer, started: float
+    ) -> Message:
         latency_ms = round((time.perf_counter() - started) * 1000)
-
         return await self._repository.add_message(
             org_id,
             Message(
@@ -137,6 +201,13 @@ class ChatService:
                 latency_ms=latency_ms,
             ),
         )
+
+
+def _answer_failed(conversation_id: UUID, exc: Exception) -> AnswerGenerationError:
+    logger.warning(
+        "No answer for conversation %s: %s: %s", conversation_id, type(exc).__name__, exc
+    )
+    return AnswerGenerationError(conversation_id)
 
 
 def _title_from(question: str) -> str:

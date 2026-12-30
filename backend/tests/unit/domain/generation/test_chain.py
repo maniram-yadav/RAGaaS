@@ -20,6 +20,7 @@ from app.domain.generation import (
 )
 from app.domain.processing import ChunkFilter, VectorStoreError
 from app.domain.retrieval import IRetriever, RetrievedChunk
+from tests.fakes import StreamingLLM
 
 REPORT = RetrievedChunk(uuid4(), uuid4(), "Revenue grew {12%}.", "report.pdf", 3, 0.91)
 NOTES = RetrievedChunk(uuid4(), uuid4(), "The north led.", "notes.txt", None, 0.42)
@@ -149,3 +150,44 @@ async def test_errors_reach_the_caller_unchanged(
     with pytest.raises(VectorStoreError):
         await chain.ainvoke(REQUEST)
     llm.generate.assert_not_awaited()
+
+
+async def test_streaming_yields_raw_pieces_then_the_same_answer_as_the_plain_chain(
+    builder: GenerationChainBuilder, retriever: AsyncMock, llm: AsyncMock
+) -> None:
+    streaming_llm = StreamingLLM("##Growth\n", "Revenue grew ", "12% [1].", tokens_used=321)
+    streaming_builder = GenerationChainBuilder(retriever, streaming_llm).with_citations()
+
+    *pieces, answer = [piece async for piece in streaming_builder.build_streaming()(REQUEST)]
+
+    assert pieces == ["##Growth\n", "Revenue grew ", "12% [1]."]
+    assert answer == await builder.with_citations().build().ainvoke(REQUEST)
+    assert streaming_llm.prompts == [llm.generate.await_args.args[0]]
+    retriever.retrieve.assert_awaited_with(REQUEST.question, 5, REQUEST.filters)
+
+
+async def test_streaming_errors_reach_the_caller_unchanged(retriever: AsyncMock) -> None:
+    async def collect(llm: ILLMProvider) -> list[object]:
+        stream = GenerationChainBuilder(retriever, llm).build_streaming()
+        return [piece async for piece in stream(REQUEST)]
+
+    with pytest.raises(LLMProviderError, match="down"):
+        await collect(StreamingLLM("Half an ans", LLMProviderError("down")))
+    with pytest.raises(InvalidMarkdownError):
+        await collect(StreamingLLM("```markdown\n", "```"))
+    retriever.retrieve.side_effect = VectorStoreError("down")
+    unused = StreamingLLM("x")
+    with pytest.raises(VectorStoreError):
+        await collect(unused)
+    assert unused.prompts == []
+
+
+async def test_closing_the_stream_stops_the_llm(retriever: AsyncMock) -> None:
+    llm = StreamingLLM("one", "two")
+    stream = GenerationChainBuilder(retriever, llm).build_streaming()(REQUEST)
+    assert await anext(stream) == "one"
+
+    await stream.aclose()
+
+    assert llm.stopped.is_set()
+    assert not llm.completed

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 import traceback
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 import httpx
@@ -187,3 +187,135 @@ def test_repr_does_not_reveal_the_key() -> None:
 
     assert API_KEY not in repr(provider)
     assert API_KEY not in repr(vars(provider))
+
+
+class SSEBody(httpx.AsyncByteStream):
+    """A streamed response body; an `Exception` among the parts is raised."""
+
+    def __init__(self, *parts: dict[str, Any] | str | Exception) -> None:
+        self._parts = parts
+        self.sent = 0
+        self.closed = False
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for part in self._parts:
+            if isinstance(part, Exception):
+                raise part
+            self.sent += 1
+            data = part if isinstance(part, str) else json.dumps(part)
+            yield f"data: {data}\n\n".encode()
+
+    async def aclose(self) -> None:
+        self.closed = True
+
+
+def _chunk(content: str | None = None, finish_reason: str | None = None) -> dict[str, Any]:
+    delta = {} if content is None else {"content": content}
+    choice = {"index": 0, "delta": delta, "finish_reason": finish_reason}
+    return {**_CHUNK, "choices": [choice]}
+
+
+_CHUNK = {"id": "1", "object": "chat.completion.chunk", "created": 0, "model": "gpt-test"}
+_USAGE = {"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150}
+_USAGE_CHUNK = {**_CHUNK, "choices": [], "usage": _USAGE}
+
+
+def _streaming_provider(
+    *parts: dict[str, Any] | str | Exception,
+) -> tuple[OpenAIProvider, SSEBody, list[dict[str, Any]]]:
+    body = SSEBody(*parts)
+    requests: list[dict[str, Any]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, stream=body)
+
+    return _provider(respond), body, requests
+
+
+async def test_stream_yields_the_pieces_then_the_whole_response() -> None:
+    provider, body, _ = _streaming_provider(
+        _chunk(""), _chunk("# Hi\n"), _chunk(" there"), _chunk(None, "stop"), _USAGE_CHUNK, "[DONE]"
+    )
+
+    pieces = [piece async for piece in provider.stream("hello")]
+
+    assert pieces == ["# Hi\n", " there", LLMResponse("# Hi\n there", tokens_used=150)]
+    assert body.closed
+
+
+async def test_stream_sends_the_configured_params_or_their_overrides() -> None:
+    provider, _, requests = _streaming_provider(_chunk("Hi", "stop"), "[DONE]")
+
+    [_, response] = [piece async for piece in provider.stream("hello")]
+    assert response == LLMResponse("Hi", tokens_used=None)
+    _ = [piece async for piece in provider.stream("hello", temperature=0, max_tokens=9)]
+
+    first, second = requests
+    assert first["messages"] == [{"role": "user", "content": "hello"}]
+    assert (first["stream"], first["stream_options"]) == (True, {"include_usage": True})
+    assert (first["temperature"], first["max_tokens"]) == (0.3, 256)
+    assert (second["temperature"], second["max_tokens"]) == (0, 9)
+
+
+async def test_stream_yields_a_piece_before_the_next_one_is_received() -> None:
+    provider, body, _ = _streaming_provider(_chunk("a"), _chunk("b"), _chunk("c", "stop"), "[DONE]")
+    stream = provider.stream("hello")
+
+    assert await anext(stream) == "a"
+    assert body.sent == 1
+
+    await stream.aclose()
+
+
+async def test_closing_the_stream_closes_the_http_response() -> None:
+    provider, body, _ = _streaming_provider(_chunk("a"), _chunk("b", "stop"), "[DONE]")
+    stream = provider.stream("hello")
+    await anext(stream)
+    assert not body.closed
+
+    await stream.aclose()
+
+    assert body.closed
+    assert body.sent == 1
+
+
+@pytest.mark.parametrize(
+    ("ending", "message"),
+    [
+        ({"error": {"message": f"bad key {API_KEY}", "code": "server_error"}}, "APIError"),
+        (httpx.ReadError(f"reset {API_KEY}"), "ReadError"),
+        (httpx.RemoteProtocolError("incomplete chunked read"), "RemoteProtocolError"),
+        ("[DONE]", "before the response was complete"),
+    ],
+)
+async def test_a_stream_that_breaks_off_is_an_error_and_yields_no_response(
+    ending: dict[str, Any] | str | Exception, message: str
+) -> None:
+    provider, body, _ = _streaming_provider(_chunk("Half an ans"), ending)
+    pieces = []
+
+    with pytest.raises(LLMProviderError, match=message) as caught:
+        async for piece in provider.stream("hello"):
+            pieces.append(piece)
+
+    assert pieces == ["Half an ans"]
+    assert API_KEY not in "".join(traceback.format_exception(caught.value))
+    assert body.closed
+
+
+async def test_a_stream_without_text_is_an_error() -> None:
+    provider, _, _ = _streaming_provider(_chunk(None, "content_filter"), "[DONE]")
+
+    with pytest.raises(LLMProviderError, match="no text .*content_filter"):
+        _ = [piece async for piece in provider.stream("hello")]
+
+
+async def test_a_rejected_stream_request_is_translated() -> None:
+    def reject(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": API_KEY, "code": "invalid_api_key"}})
+
+    with pytest.raises(LLMProviderError, match="AuthenticationError status=401") as caught:
+        _ = [piece async for piece in _provider(reject).stream("hello")]
+
+    assert API_KEY not in "".join(traceback.format_exception(caught.value))

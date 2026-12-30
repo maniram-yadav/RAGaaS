@@ -11,12 +11,16 @@ consumer.
 - `app.domain.generation.ILLMProvider` — async `generate(prompt, *, temperature=None, max_tokens=None) -> LLMResponse`.
   The two optional parameters override the configured values for that call only. Text generation only;
   embeddings have [their own interface](embeddings-and-vectorstore.md).
+- `ILLMProvider.stream(prompt, *, temperature=None, max_tokens=None)` — async generator yielding the text in pieces,
+  then the complete `LLMResponse`. An error may follow pieces already yielded. Closing the generator must stop the
+  request. The default yields the result of `generate` as one piece, so only providers that can stream override it.
 - `app.domain.generation.LLMResponse` — `text` and `tokens_used`, the total of prompt and output tokens the
   provider reported. It is `None` if none was reported; a provider must never estimate it.
 - `app.domain.generation.LLMProviderError` — raised for missing credentials, a failed request, or a response
   with no text. Its message is safe to log or store: it never holds the prompt, the API key or OpenAI's own
   error text, which can quote part of the key.
-- `app.infrastructure.llm.openai_provider.OpenAIProvider` — uses `ChatOpenAI` from `langchain-openai`.
+- `app.infrastructure.llm.openai_provider.OpenAIProvider` — uses `ChatOpenAI` from `langchain-openai`; `stream` uses
+  the OpenAI SDK client inside it, because `ChatOpenAI.astream` does not close the connection when stopped early.
 - `app.core.llm_provider_factory.LLMProviderFactory` — `await factory.get()` returns the active provider,
   reading `ConfigService` on every call. An unknown name raises `ValueError`. `get_llm_provider_factory()` is
   the cached accessor.
@@ -27,7 +31,8 @@ consumer.
 
 - **Parameters are named** rather than the backlog's free-form `**params`, so a misspelled or
   unsupported parameter fails instead of being ignored. The model can't be overridden per call.
-- **No streaming.** The backlog offers it as an alternative; only the plain call is built.
+- **Streaming** asks OpenAI to report usage (`stream_options.include_usage`). A stream that ends without a finish
+  reason was cut off, and is an error.
 - A blank response (a refusal, the content filter) is an error. A response cut short by `max_tokens` is
   returned as is, with no signal to the caller.
 - The tokens of a call that raises `LLMProviderError` are not reported, even if the vendor bills them.
@@ -57,11 +62,14 @@ pytest tests/unit/core/test_llm_provider_factory.py tests/unit/domain/generation
 
 - `test_llm_provider_factory.py` — selection from config, configured values reaching the request, env fallback
   per key, independence from `llm.embedding_active`, runtime switching, unknown provider, missing key.
-- `test_llm.py` — the interface is abstract, has only `generate`, and is unrelated to `IEmbeddingProvider`.
+- `test_llm.py` — the interface is abstract, has only `generate` and `stream`, is unrelated to
+  `IEmbeddingProvider`, and streams in one piece by default.
 - `tests/unit/infrastructure/llm/test_openai_provider.py` — the real SDK over a mocked HTTP transport: request
-  contents, per-call overrides, truncated and blank responses, error translation, no key leakage.
+  contents, per-call overrides, truncated and blank responses, error translation, no key leakage; for streaming also
+  incremental pieces, usage, broken-off streams and closing the connection.
 
 ## Story references
 
 - STORY-019 — `ILLMProvider`, `OpenAIProvider`, `LLMProviderFactory`.
 - STORY-023 — `LLMResponse`; `generate` returned a plain `str` before.
+- STORY-024A — `ILLMProvider.stream`.

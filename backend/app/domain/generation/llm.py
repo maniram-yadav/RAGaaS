@@ -8,6 +8,7 @@ via `app.core.llm_provider_factory.LLMProviderFactory`.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from collections.abc import AsyncGenerator
 from dataclasses import dataclass
 
 
@@ -50,3 +51,24 @@ class ILLMProvider(ABC):
             LLMProviderError: if the request fails or yields no text. Vendor
                 SDK exceptions never escape.
         """
+
+    async def stream(
+        self,
+        prompt: str,
+        *,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> AsyncGenerator[str | LLMResponse, None]:
+        """Yield the response's text in pieces, then the complete `LLMResponse`.
+
+        The pieces are never empty and add up to the response's text. Parameters
+        and errors are those of `generate`, but an error may follow pieces that
+        were already yielded. Only a response that was yielded is complete.
+        Closing the generator must stop the vendor request.
+
+        This default yields the text of `generate` as a single piece. Providers
+        that can stream override it.
+        """
+        response = await self.generate(prompt, temperature=temperature, max_tokens=max_tokens)
+        yield response.text
+        yield response

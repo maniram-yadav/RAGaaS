@@ -8,7 +8,7 @@ dependency check, and do not implement anything yourself in this command; your j
 verification, the actual implementation happens in the dispatched subagent.
 
 1. **Normalize the id.** Accept `STORY-011`, `011`, or `11` and normalize to `STORY-0NN` (3-digit,
-   zero-padded) form.
+   zero-padded) form. Keep a sub-story's letter suffix: `24a` becomes `STORY-024A`.
 
 2. **Read the story.** Grep `implementation_task.md` for `### STORY-0NN` and read that section through
    to the next `---` — you need Goal, Context, Scope of work, Out of scope, Interfaces/contracts

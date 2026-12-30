@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
+from collections.abc import AsyncGenerator
 from dataclasses import replace
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from app.domain.chat import (
@@ -14,6 +18,7 @@ from app.domain.chat import (
     IConversationRepository,
     Message,
 )
+from app.domain.generation import ILLMProvider, LLMResponse
 from app.domain.ingestion.entities import Document, DocumentStatus
 from app.domain.ingestion.errors import DocumentNotFoundError
 from app.domain.ingestion.repository import IDocumentRepository
@@ -153,3 +158,54 @@ class InMemoryVectorStore(IVectorStore):
             for chunk, _ in self.stored.values()
             if chunk.org_id == org_id
         }
+
+
+class StreamingLLM(ILLMProvider):
+    """Streams `pieces` one by one, raising any that is an error.
+
+    `may_continue` starts out set. Clear it to hold the stream after its first
+    piece, as a model that is still generating would.
+    """
+
+    def __init__(self, *pieces: str | Exception, tokens_used: int | None = 150) -> None:
+        self.pieces = pieces
+        self.tokens_used = tokens_used
+        self.prompts: list[str] = []
+        self.may_continue = asyncio.Event()
+        self.may_continue.set()
+        self.completed = False
+        self.stopped = asyncio.Event()
+
+    async def generate(
+        self, prompt: str, *, temperature: float | None = None, max_tokens: int | None = None
+    ) -> LLMResponse:
+        raise NotImplementedError("A streamed answer must not use the blocking call")
+
+    async def stream(
+        self, prompt: str, *, temperature: float | None = None, max_tokens: int | None = None
+    ) -> AsyncGenerator[str | LLMResponse, None]:
+        self.prompts.append(prompt)
+        text = ""
+        try:
+            for index, piece in enumerate(self.pieces):
+                if index:
+                    await self.may_continue.wait()
+                if isinstance(piece, Exception):
+                    raise piece
+                text += piece
+                yield piece
+            self.completed = True
+            yield LLMResponse(text, self.tokens_used)
+        finally:
+            self.stopped.set()
+
+
+def parse_events(body: str) -> list[tuple[str, dict[str, Any]]]:
+    """Parse a server-sent event stream strictly into `(event, data)` pairs."""
+    assert body.endswith("\n\n"), "the last event is incomplete"
+    events = []
+    for block in body[:-2].split("\n\n"):
+        event, data = block.split("\n")
+        assert event.startswith("event: ") and data.startswith("data: ")
+        events.append((event.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
+    return events

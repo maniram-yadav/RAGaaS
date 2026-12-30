@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
 
@@ -45,6 +47,10 @@ class GeneratedAnswer:
     tokens_used: int | None = None
 
 
+#: Answers a request with pieces of the model's raw text, then the `GeneratedAnswer`.
+AnswerStreamer = Callable[[GenerationRequest], AsyncGenerator[str | GeneratedAnswer, None]]
+
+
 class GenerationChainBuilder:
     """Builds the chain: retrieve → prompt → LLM → parse Markdown → cite sources.
 
@@ -82,28 +88,66 @@ class GenerationChainBuilder:
         Errors of the retriever and the LLM provider reach the caller
         unchanged; an answer without content raises `InvalidMarkdownError`.
         """
-        retriever, llm_provider = self._retriever, self._llm_provider
-
-        async def retrieve(request: GenerationRequest) -> dict[str, Any]:
-            sources = await retriever.retrieve(request.question, request.top_k, request.filters)
-            return {"question": request.question, "sources": tuple(sources)}
+        llm_provider = self._llm_provider
 
         async def generate(prompt: PromptValue) -> LLMResponse:
             return await llm_provider.generate(prompt.to_string())
 
         # Annotated because mypy can't infer an async function's types here.
-        retrieval: Runnable[GenerationRequest, dict[str, Any]] = RunnableLambda(retrieve)
         generation: Runnable[PromptValue, LLMResponse] = RunnableLambda(generate)
         return (
-            retrieval
-            | RunnablePassthrough.assign(
-                response=RunnableLambda(_prompt_variables) | self._prompt | generation
-            )
-            | RunnablePassthrough.assign(
-                markdown=RunnableLambda(_response_text) | MarkdownOutputParser()
-            )
-            | RunnableLambda(_cited_answer if self._cite_sources else _plain_answer)
+            self._prepare()
+            | RunnablePassthrough.assign(response=RunnableLambda(_prompt_value) | generation)
+            | self._finish()
         )
+
+    def build_streaming(self) -> AnswerStreamer:
+        """Return the streaming variant of the chain, with the same steps and errors.
+
+        The pieces it yields are the model's text as is. Parsing and citing need
+        the whole text, so only the final `GeneratedAnswer` is validated.
+        Closing the generator stops the LLM call.
+        """
+        llm_provider = self._llm_provider
+        prepare, finish = self._prepare(), self._finish()
+
+        async def stream(
+            request: GenerationRequest,
+        ) -> AsyncGenerator[str | GeneratedAnswer, None]:
+            state = await prepare.ainvoke(request)
+            async with aclosing(llm_provider.stream(_prompt_value(state).to_string())) as pieces:
+                async for piece in pieces:
+                    if isinstance(piece, LLMResponse):
+                        yield await finish.ainvoke({**state, "response": piece})
+                    else:
+                        yield piece
+
+        return stream
+
+    def _prepare(self) -> Runnable[GenerationRequest, dict[str, Any]]:
+        """The steps before the LLM call: retrieve → prompt."""
+        retriever = self._retriever
+
+        async def retrieve(request: GenerationRequest) -> dict[str, Any]:
+            sources = await retriever.retrieve(request.question, request.top_k, request.filters)
+            return {"question": request.question, "sources": tuple(sources)}
+
+        # Annotated for the same reason as in `build`.
+        retrieval: Runnable[GenerationRequest, dict[str, Any]] = RunnableLambda(retrieve)
+        return retrieval | RunnablePassthrough.assign(
+            prompt=RunnableLambda(_prompt_variables) | self._prompt
+        )
+
+    def _finish(self) -> Runnable[dict[str, Any], GeneratedAnswer]:
+        """The steps after the LLM call: parse Markdown → cite sources."""
+        return RunnablePassthrough.assign(
+            markdown=RunnableLambda(_response_text) | MarkdownOutputParser()
+        ) | RunnableLambda(_cited_answer if self._cite_sources else _plain_answer)
+
+
+def _prompt_value(state: dict[str, Any]) -> PromptValue:
+    prompt: PromptValue = state["prompt"]
+    return prompt
 
 
 def _prompt_variables(state: dict[str, Any]) -> dict[str, str]:

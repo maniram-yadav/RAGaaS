@@ -25,11 +25,11 @@ pipeline (Template Method ETL skeleton); Excel/Csv loaders with schema extractio
 `app/domain/ingestion/**`.
 
 ## `retrieval-generation-engineer`
-STORY-016, STORY-017, STORY-018, STORY-019, STORY-020, STORY-021, STORY-022, STORY-023, STORY-048
+STORY-016, STORY-017, STORY-018, STORY-019, STORY-020, STORY-021, STORY-022, STORY-023, STORY-024A, STORY-048
 
 `IEmbeddingProvider`/OpenAI; `IVectorStore`/Qdrant; wiring chunks→embeddings→vectors; `ILLMProvider`/
 OpenAI + later Anthropic/Azure/Ollama; `IRetriever`/`SemanticRetriever`; LCEL generation chain +
-`MarkdownOutputParser`; `Conversation`/`Message` models; the v1 chat endpoint. Owns
+`MarkdownOutputParser`; `Conversation`/`Message` models; the v1 chat endpoint and its streaming variant. Owns
 `app/domain/{processing,retrieval,generation,chat}/**` (excluding the safety pipeline and tabular
 answer modes, which are their own agents).
 
@@ -58,7 +58,7 @@ checkout/webhook/cancel endpoints; usage metering/quota middleware; Razorpay/Pay
 `app/domain/billing/**`. (Billing *frontend* pages are `frontend-engineer`'s, STORY-058.)
 
 ## `frontend-engineer`
-STORY-007, STORY-024, STORY-025, STORY-034, STORY-051, STORY-058, STORY-062
+STORY-007, STORY-024, STORY-024B, STORY-025, STORY-034, STORY-051, STORY-058, STORY-062
 
 Every `frontend/` story regardless of which backlog phase it's numbered under: app shell/SEO, auth
 pages, chat UI, tabular source UI, admin config UI, billing UI, Playwright e2e. Owns `frontend/**`.
@@ -83,4 +83,5 @@ not routed here — so this agent isn't a bottleneck for routine stories.)
 
 ## Coverage check
 
-9 + 7 + 9 + 7 + 10 + 6 + 7 + 10 + 1 = 66 — every `STORY-001`…`STORY-066` appears exactly once above.
+9 + 7 + 10 + 7 + 10 + 6 + 8 + 10 + 1 = 68 — every `STORY-001`…`STORY-066`, plus the sub-stories
+`STORY-024A` and `STORY-024B`, appears exactly once above.

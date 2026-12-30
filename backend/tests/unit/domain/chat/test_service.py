@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
 from uuid import UUID, uuid4
 
 import pytest
@@ -220,3 +221,85 @@ async def test_deleting_removes_the_conversation(
 
     with pytest.raises(ConversationNotFoundError):
         await conversations.get_conversation(ORG, USER, answer.conversation_id)
+
+
+def _streaming_service(
+    repository: InMemoryConversationRepository, *pieces: str | GeneratedAnswer | Exception
+) -> ChatService:
+    async def stream(request: GenerationRequest) -> AsyncGenerator[str | GeneratedAnswer, None]:
+        assert request == GenerationRequest("Q", ChunkFilter(org_id=ORG), top_k=7)
+        for piece in pieces:
+            if isinstance(piece, Exception):
+                raise piece
+            yield piece
+
+    return ChatService(repository, FakeChain().runnable(), 7, stream)
+
+
+async def test_a_streamed_answer_ends_with_the_stored_message(
+    repository: InMemoryConversationRepository,
+) -> None:
+    service = _streaming_service(repository, "It ", "grew [1].", ANSWER)
+
+    stream = await service.stream_message(ORG, USER, "Q")
+
+    messages = repository.messages[stream.conversation_id]
+    assert [(m.role, m.content_markdown) for m in messages] == [(MessageRole.USER, "Q")]
+    *pieces, answer = [piece async for piece in stream.pieces]
+    assert pieces == ["It ", "grew [1]."]
+    assert isinstance(answer, Message)
+    assert messages[1:] == [answer]
+    assert (answer.role, answer.content_markdown) == (MessageRole.ASSISTANT, "It grew [1].")
+    assert answer.tokens_used == 150
+    assert answer.latency_ms is not None
+    assert [source["cited"] for source in answer.sources_json or []] == [True, False]
+
+    follow_up = await service.stream_message(ORG, USER, "Q", stream.conversation_id)
+    assert follow_up.conversation_id == stream.conversation_id
+
+
+@pytest.mark.parametrize("error", [EmbeddingProviderError("down"), LLMProviderError("down")])
+async def test_a_failed_stream_keeps_the_question_and_stores_no_answer(
+    repository: InMemoryConversationRepository, error: Exception
+) -> None:
+    stream = await _streaming_service(repository, "Half", error).stream_message(ORG, USER, "Q")
+
+    with pytest.raises(AnswerGenerationError) as caught:
+        async for _ in stream.pieces:
+            pass
+
+    assert caught.value.__cause__ is error
+    assert caught.value.conversation_id == stream.conversation_id
+    [message] = repository.messages[stream.conversation_id]
+    assert message.role is MessageRole.USER
+
+
+async def test_closing_a_stream_early_stores_no_answer(
+    repository: InMemoryConversationRepository,
+) -> None:
+    stream = await _streaming_service(repository, "Half", ANSWER).stream_message(ORG, USER, "Q")
+    assert await anext(stream.pieces) == "Half"
+
+    await stream.pieces.aclose()
+
+    assert len(repository.messages[stream.conversation_id]) == 1
+
+
+async def test_streaming_into_another_users_conversation_fails_before_anything_is_stored(
+    repository: InMemoryConversationRepository,
+) -> None:
+    conversation = await repository.create_conversation(Conversation(ORG, uuid4(), "Private"))
+
+    with pytest.raises(ConversationNotFoundError):
+        await _streaming_service(repository).stream_message(ORG, USER, "Q", conversation.id)
+
+    assert repository.messages[conversation.id] == []
+
+
+async def test_streaming_needs_an_answer_streamer(
+    service: ChatService, repository: InMemoryConversationRepository
+) -> None:
+    with pytest.raises(RuntimeError, match="answer streamer"):
+        await service.stream_message(ORG, USER, "Q")
+
+    assert repository.conversations == {}

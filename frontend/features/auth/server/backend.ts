@@ -20,9 +20,12 @@ export class BackendError extends Error {
   }
 }
 
+export function backendUrl(path: string): string {
+  return `${process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000"}${path}`;
+}
+
 async function request(path: string, init: RequestInit): Promise<Response> {
-  const baseUrl = process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
-  const response = await fetch(`${baseUrl}${path}`, {
+  const response = await fetch(backendUrl(path), {
     ...init,
     cache: "no-store",
     signal: AbortSignal.timeout(TIMEOUT_MS),

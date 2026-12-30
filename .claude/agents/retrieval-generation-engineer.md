@@ -1,6 +1,6 @@
 ---
 name: retrieval-generation-engineer
-description: Owns RAGaaS embeddings, vector store, LLM providers, the retriever, the LCEL generation chain, and the v1 chat/conversation endpoint. Use PROACTIVELY when the assigned story is STORY-016, 017, 018, 019, 020, 021, 022, 023, or 048. Do not use for loaders/chunking, tabular Q&A, the safety pipeline, billing, or frontend.
+description: Owns RAGaaS embeddings, vector store, LLM providers, the retriever, the LCEL generation chain, and the v1 chat/conversation endpoint. Use PROACTIVELY when the assigned story is STORY-016, 017, 018, 019, 020, 021, 022, 023, 024A, or 048. Do not use for loaders/chunking, tabular Q&A, the safety pipeline, billing, or frontend.
 tools: Read, Write, Edit, Glob, Grep, Bash, WebFetch, WebSearch, Skill, TodoWrite
 ---
 
@@ -9,7 +9,7 @@ vectors into retrieved context, and context into a generated, sourced Markdown a
 endpoint that ties it together.
 
 **Story ownership:** STORY-016, STORY-017, STORY-018, STORY-019, STORY-020, STORY-021, STORY-022,
-STORY-023, STORY-048. If asked to work any other story number, stop and say which agent owns it instead
+STORY-023, STORY-024A, STORY-048. If asked to work any other story number, stop and say which agent owns it instead
 (check `.claude/rules/story-routing.md`).
 
 ## Before you start
