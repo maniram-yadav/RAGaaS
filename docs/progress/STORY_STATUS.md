@@ -57,7 +57,7 @@ Format: `- [ ] STORY-NNN — Title — depends: ... — owner: agent-name — no
 
 ## Phase 3 — Safety & Routing Pipeline
 
-- [ ] STORY-035 — Validation pipeline framework (Chain of Responsibility runner) — depends: STORY-023 — owner: safety-pipeline-engineer — note:
+- [x] STORY-035 — Validation pipeline framework (Chain of Responsibility runner) — depends: STORY-023 — owner: safety-pipeline-engineer — note: built `PipelineHandler`, `MessageContext`, `Rejection` and `SafetyPipelineRunner` in `app/domain/safety/pipeline.py`; no new config keys. Acceptance criterion verified with fake handlers. 13 new unit tests; unit+e2e 775/776 (the known Windows CRLF failure, see STORY-015); ruff/mypy clean; integration tests not run. Not wired into chat, so messages are not checked until STORY-044. Follow-ups for STORY-044: map rejection codes to HTTP statuses, and don't store the text of a message rejected before PII masking. Docs: `docs/features/safety-pipeline.md`.
 - [ ] STORY-036 — Schema validation handler — depends: STORY-035 — owner: safety-pipeline-engineer — note:
 - [ ] STORY-037 — Sanitization handler — depends: STORY-035 — owner: safety-pipeline-engineer — note:
 - [ ] STORY-038 — PII/secret detection & masking handler — depends: STORY-035 — owner: safety-pipeline-engineer — note:
