@@ -3,10 +3,10 @@
 ## Overview
 
 The framework for the checks an inbound chat message passes before retrieval and generation (plan §4.6): a
-Chain of Responsibility that runs handlers in order and stops at the first one that rejects the message. So
-far there are the framework and the first six handlers: schema validation, sanitization, PII masking,
-prompt-injection screening, content moderation and rate limiting. Intent classification is STORY-042, and the chat
-endpoint doesn't use the pipeline until STORY-044, so **messages are not checked yet**.
+Chain of Responsibility that runs handlers in order and stops at the first one that rejects the message. The
+framework and all seven handlers exist: schema validation, sanitization, PII masking, prompt-injection screening,
+content moderation, rate limiting and intent classification. The chat endpoint doesn't use the pipeline until
+STORY-044, so **messages are not checked yet**.
 
 ## Interfaces / contracts
 
@@ -254,7 +254,54 @@ For STORY-044:
 - Only messages that reach this handler count. In the plan's order it comes after moderation, so messages rejected
   earlier, and the calls to the moderation provider, are not limited. The handler can also be put first.
 
+### Intent classification
+
+`IntentClassificationHandler(classifiers)`, in `backend/app/domain/safety/intent.py`, sets `MessageContext.intent` to
+one of the values of the `Intent` enum. It never rejects a message, not even an `unsupported` one, and never changes
+the text. It is meant to be the last handler: the LLM may get the text, so it has to run after PII masking.
+
+| `Intent` | Meaning |
+|---|---|
+| `qa_document` | A question for the text documents, and the default |
+| `qa_tabular` | A question for rows and columns of data |
+| `chitchat` | A greeting, thanks, small talk, or a question about the assistant |
+| `account_billing_query` | The user's own account, subscription or payments with this service, or its prices |
+| `unsupported` | A request for something other than an answer (book a flight, draw a picture), or for live information |
+
+The handler asks a list of `IntentClassifier`s in order, and the first one that can tell decides. Build it with
+`[RuleIntentClassifier(), LLMIntentClassifier(llm_provider)]`. Another classifier is another
+`async classify(text) -> Intent | None`, where `None` means that it can't tell.
+
+- `RuleIntentClassifier` recognizes clear English phrases. It leaves a message open if no rule matches, if rules of
+  several intents match ("What does the contract say about my subscription?"), or if a file is named in what may be a
+  task rather than a question ("Email the contract to Bob"). A greeting in front of a question is ignored.
+- `LLMIntentClassifier(llm_provider, *, timeout=10.0)` asks the LLM for one of the five names. Only an exact name
+  counts, apart from case and surrounding quotes or punctuation.
+
+**If the LLM fails, takes over 10 s or answers anything else, the intent is `DEFAULT_INTENT`, `qa_document`**, with a
+warning in the log. Unlike a failed safety check this doesn't stop the message, because the intent only decides where
+it goes. Documents are searched for every question today, and any other default could refuse a valid one.
+Unexpected exceptions still stop the message.
+
+The intent and the classifier that found it are logged at `INFO`, without the text. An invalid answer of the LLM isn't
+logged, since it could quote the message.
+
+**Nothing is stored yet**: STORY-044 has to copy the intent into `Message.intent`.
+
+Known limits:
+
+- The classifiers see only the message, not the conversation or which files the org has. "What were our sales in
+  2023?" can be about a report or a spreadsheet, and "And last year?" about anything. So `qa_document` doesn't mean that
+  no spreadsheet has the answer, and STORY-043 shouldn't exclude spreadsheets for it.
+- Messages in other languages always need the LLM.
+- The tokens of the LLM call are not reported anywhere, which STORY-056 has to consider.
+- A message can talk the LLM into a wrong intent. The worst result is one of the other four.
+
 ## Config knobs
+
+Intent classification has none of its own. Its LLM is whichever `ILLMProvider` it is given, normally the one of
+`llm.active`.
+
 
 - `safety.rate_limit.requests_per_minute` (env fallback `SAFETY_RATE_LIMIT_RPM`) — the limit per user.
 - `safety.rate_limit.org_requests_per_minute` (env fallback `SAFETY_ORG_RATE_LIMIT_RPM`) — the limit for all users
@@ -277,7 +324,7 @@ elsewhere), so it is set in code. Defaults are in
 
 - Location: `backend/tests/unit/domain/safety/` (`test_pipeline.py`, `test_schema_validation.py`,
   `test_sanitization.py`, `test_pii_masking.py`, `test_prompt_injection.py`, `test_moderation.py`,
-  `test_rate_limit.py`), for moderation also `backend/tests/unit/infrastructure/moderation/` and
+  `test_rate_limit.py`, `test_intent.py`), for moderation also `backend/tests/unit/infrastructure/moderation/` and
   `backend/tests/unit/core/test_moderation_provider_factory.py`, and for the rate limit also
   `backend/tests/unit/infrastructure/rate_limit/` and `backend/tests/integration/safety/`
 - Run with: `pytest tests/unit/domain/safety tests/unit/infrastructure/moderation
@@ -300,6 +347,9 @@ elsewhere), so it is set in code. Defaults are in
 - Rate limiting: against a real Redis, bursts within and beyond the limit, concurrent messages, refilling, both
   limits, separate users and orgs, a changed limit and the expiry; without one, the config, invalid limits, and a
   Redis that is unreachable or doesn't answer.
+- Intent classification: clear messages of every intent, for which the LLM is not called; ambiguous ones, for which it is
+  called once; a failing, slow or invalid LLM; the prompt, the log, and the time for repetitive text. The LLM is a fake,
+  so how well a real one classifies is not tested. Add a misjudged message to the lists before changing a rule.
 - `test_pii_masking.py` needs spaCy's native libraries. Windows Smart App Control or a similar policy can block
   them ("An Application Control policy has blocked this file"); run the tests in a Linux container then.
 - The framework, with fake handlers: order, passing on the returned context, rejection by the first, a middle and the
@@ -316,3 +366,5 @@ elsewhere), so it is set in code. Defaults are in
 - STORY-040 — `ContentModerationHandler`, `IModerationProvider`, `ModerationProviderFactory` and
   `OpenAIModerationProvider`.
 - STORY-041 — `RateLimitHandler`, `IRateLimiter` and `RedisRateLimiter`.
+- STORY-042 — `IntentClassificationHandler`, `Intent`, `IntentClassifier`, `RuleIntentClassifier` and
+  `LLMIntentClassifier`.

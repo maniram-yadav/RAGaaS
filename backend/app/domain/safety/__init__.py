@@ -1,5 +1,13 @@
 """Safety domain: validation pipeline handlers (Chain of Responsibility)."""
 
+from app.domain.safety.intent import (
+    DEFAULT_INTENT,
+    Intent,
+    IntentClassificationHandler,
+    IntentClassifier,
+    LLMIntentClassifier,
+    RuleIntentClassifier,
+)
 from app.domain.safety.moderation import (
     ContentModerationHandler,
     IModerationProvider,
@@ -27,11 +35,16 @@ from app.domain.safety.sanitization import SanitizationHandler
 from app.domain.safety.schema_validation import SchemaValidationHandler
 
 __all__ = [
+    "DEFAULT_INTENT",
     "ContentModerationHandler",
     "ExhaustedLimit",
     "IModerationProvider",
     "IRateLimiter",
     "InjectionDetector",
+    "Intent",
+    "IntentClassificationHandler",
+    "IntentClassifier",
+    "LLMIntentClassifier",
     "MessageContext",
     "ModerationProviderError",
     "ModerationResult",
@@ -41,6 +54,7 @@ __all__ = [
     "RateLimitHandler",
     "RateLimiterError",
     "Rejection",
+    "RuleIntentClassifier",
     "SafetyPipelineRunner",
     "SanitizationHandler",
     "SchemaValidationHandler",
