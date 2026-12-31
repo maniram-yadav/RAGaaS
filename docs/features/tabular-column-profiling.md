@@ -98,3 +98,4 @@ No test calls a real LLM, so the quality of the descriptions has to be checked b
 
 - STORY-027 — the entity, the repository and the table.
 - STORY-028 — `ColumnProfilerService` and the `profile_columns` task.
+- STORY-045 — the MongoDB implementation and the contract tests of both, see [mongodb-backend.md](mongodb-backend.md).

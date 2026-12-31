@@ -90,8 +90,11 @@ class PostgresConversationRepository(IConversationRepository):
                 latency_ms=message.latency_ms,
             )
             session.add(row)
-            await session.commit()
+            await session.flush()
+            # Before the commit: after it, a delete that was waiting for the lock
+            # may remove the message at once.
             await session.refresh(row)
+            await session.commit()
             return _to_message(row)
 
     async def get_conversation(

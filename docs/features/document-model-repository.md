@@ -92,3 +92,4 @@ pytest tests/integration -q   # requires Docker (testcontainers spins up postgre
   and the `0002_create_documents_table` Alembic migration.
 - STORY-018 — `Document.error_reason` and the `0003_add_documents_error_reason` migration.
 - STORY-026 — `IDocumentRepository.update_schema`.
+- STORY-045 — the MongoDB implementation and the contract tests of both, see [mongodb-backend.md](mongodb-backend.md).

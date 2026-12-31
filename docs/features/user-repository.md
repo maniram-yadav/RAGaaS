@@ -93,3 +93,4 @@ pytest tests/integration -q   # requires Docker (testcontainers spins up postgre
 
 - STORY-004 — `IUserRepository`/`PostgresUserRepository`/`RepositoryFactory` foundational
   implementation.
+- STORY-045 — the MongoDB implementation and the contract tests of both, see [mongodb-backend.md](mongodb-backend.md).

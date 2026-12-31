@@ -63,3 +63,4 @@ From `backend/`:
 
 - STORY-022 — everything above, except:
 - STORY-023 — registration with `RepositoryFactory`.
+- STORY-045 — the MongoDB implementation and the contract tests of both, see [mongodb-backend.md](mongodb-backend.md).

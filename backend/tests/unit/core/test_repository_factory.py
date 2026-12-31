@@ -14,10 +14,15 @@ from typing import Any
 
 import pytest
 
-# Trigger "postgres" self-registration at import time (before the
+# Trigger "postgres" and "mongo" self-registration at import time (before the
 # `_restore_registry`/`_restore_document_registry` autouse fixtures below take
 # their baseline snapshot), so every test in this module starts from the same
 # real registered state.
+import app.infrastructure.db.mongo.conversation_repository  # noqa: E402,F401
+import app.infrastructure.db.mongo.document_repository  # noqa: E402,F401
+import app.infrastructure.db.mongo.tabular_profile_repository  # noqa: E402,F401
+import app.infrastructure.db.mongo.tabular_store  # noqa: E402,F401
+import app.infrastructure.db.mongo.user_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.conversation_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.document_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.tabular_profile_repository  # noqa: E402,F401
@@ -240,3 +245,15 @@ async def test_get_tabular_store_raises_for_unregistered_backend() -> None:
 
     with pytest.raises(ValueError, match="does-not-exist"):
         await factory.get_tabular_store()
+
+
+def test_every_family_has_the_same_backends() -> None:
+    """A backend missing one would only fail once that repository is needed."""
+    for registry in (
+        USER_REPOSITORY_REGISTRY,
+        DOCUMENT_REPOSITORY_REGISTRY,
+        CONVERSATION_REPOSITORY_REGISTRY,
+        TABULAR_PROFILE_REPOSITORY_REGISTRY,
+        TABULAR_STORE_REGISTRY,
+    ):
+        assert {"postgres", "mongo"} <= set(registry)

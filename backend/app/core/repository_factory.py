@@ -53,6 +53,7 @@ def register_user_repository(
 #: here (+ the new module itself) — never a change to `RepositoryFactory`.
 _USER_REPOSITORY_MODULES: tuple[str, ...] = (
     "app.infrastructure.db.postgres.user_repository",
+    "app.infrastructure.db.mongo.user_repository",
 )
 
 
@@ -86,6 +87,7 @@ def register_document_repository(
 #: here (+ the new module itself) — never a change to `RepositoryFactory`.
 _DOCUMENT_REPOSITORY_MODULES: tuple[str, ...] = (
     "app.infrastructure.db.postgres.document_repository",
+    "app.infrastructure.db.mongo.document_repository",
 )
 
 
@@ -110,6 +112,7 @@ def register_conversation_repository(
 #: Modules that self-register an `IConversationRepository` builder when imported.
 _CONVERSATION_REPOSITORY_MODULES: tuple[str, ...] = (
     "app.infrastructure.db.postgres.conversation_repository",
+    "app.infrastructure.db.mongo.conversation_repository",
 )
 
 
@@ -134,6 +137,7 @@ def register_tabular_profile_repository(
 #: Modules that self-register an `ITabularProfileRepository` builder when imported.
 _TABULAR_PROFILE_REPOSITORY_MODULES: tuple[str, ...] = (
     "app.infrastructure.db.postgres.tabular_profile_repository",
+    "app.infrastructure.db.mongo.tabular_profile_repository",
 )
 
 
@@ -159,6 +163,7 @@ def register_tabular_store(
 #: Modules that self-register an `ITabularStore` builder when imported.
 _TABULAR_STORE_MODULES: tuple[str, ...] = (
     "app.infrastructure.db.postgres.tabular_store",
+    "app.infrastructure.db.mongo.tabular_store",
 )
 
 

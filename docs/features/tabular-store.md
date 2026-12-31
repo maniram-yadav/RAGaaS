@@ -101,3 +101,4 @@ From `backend/`:
 
 - STORY-029 — `ITabularStore`, `PostgresTabularStore`, `RawDocument.tables`.
 - STORY-032 — `ITabularStore.get_rows`.
+- STORY-045 — the MongoDB implementation and the contract tests of both, see [mongodb-backend.md](mongodb-backend.md).
