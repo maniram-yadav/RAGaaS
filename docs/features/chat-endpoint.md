@@ -5,8 +5,8 @@
 Answers a question from the organization's documents and keeps the conversation: `POST /api/chat/message` runs
 [retrieval](retrieval.md) and the [generation chain](generation-chain.md), and stores both turns through the
 [conversation repository](conversation-repository.md). This is v1 of the chat part of plan §4.5/§7. Questions
-about spreadsheets get [tabular answers](tabular-answer-modes.md#in-chat). The safety pipeline and intent routing
-(STORY-044) are not built yet.
+about spreadsheets get [tabular answers](tabular-answer-modes.md#in-chat). The [safety pipeline and
+intent routing](safety-pipeline.md) are not used here until STORY-044.
 
 ## Interfaces / contracts
 

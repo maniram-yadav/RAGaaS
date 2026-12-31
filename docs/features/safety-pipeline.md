@@ -5,8 +5,8 @@
 The framework for the checks an inbound chat message passes before retrieval and generation (plan §4.6): a
 Chain of Responsibility that runs handlers in order and stops at the first one that rejects the message. The
 framework and all seven handlers exist: schema validation, sanitization, PII masking, prompt-injection screening,
-content moderation, rate limiting and intent classification. The chat endpoint doesn't use the pipeline until
-STORY-044, so **messages are not checked yet**.
+content moderation, rate limiting and intent classification. [Routing](#routing) then sends the message to what answers
+it, by its intent. The chat endpoint uses neither until STORY-044, so **messages are not checked or routed yet**.
 
 ## Interfaces / contracts
 
@@ -292,15 +292,62 @@ Known limits:
 
 - The classifiers see only the message, not the conversation or which files the org has. "What were our sales in
   2023?" can be about a report or a spreadsheet, and "And last year?" about anything. So `qa_document` doesn't mean that
-  no spreadsheet has the answer, and STORY-043 shouldn't exclude spreadsheets for it.
+  no spreadsheet has the answer, and [routing](#routing) treats both question intents alike.
 - Messages in other languages always need the LLM.
 - The tokens of the LLM call are not reported anywhere, which STORY-056 has to consider.
 - A message can talk the LLM into a wrong intent. The worst result is one of the other four.
 
+### Routing
+
+`MessageRouter(handlers)`, in `backend/app/domain/safety/routing.py`, maps each `Intent` to an `IntentHandler`.
+`route(intent)` takes `MessageContext.intent` and returns the handler. `build_message_router(retrieval, llm_provider)`
+builds the router with these handlers:
+
+| `Intent` | Handler | Answer |
+|---|---|---|
+| `qa_document`, `qa_tabular` | `RetrievalHandler(chain, answer_streamer)` | The [generation chain](generation-chain.md), unchanged |
+| `chitchat` | `ChitchatHandler(llm_provider)` | One LLM call without retrieval |
+| `account_billing_query` | `BillingFaqHandler(llm_provider)` | A few fixed facts, put into words by one LLM call |
+| `unsupported` | `UnsupportedHandler()` | `UNSUPPORTED_REPLY`, a fixed English text: no LLM, no retrieval |
+
+- `IntentHandler` — ABC with the two forms of the generation chain: `async answer(request) -> GeneratedAnswer`, and
+  `stream(request)`, which yields pieces of raw text and then the `GeneratedAnswer`. The default `stream` yields only the
+  latter. So `ChatService` can use any handler as it uses the chain today. Answers without retrieval have no sources.
+- To add an intent, extend `Intent` and add an entry in `build_message_router`. A router without a handler for every
+  intent raises `ValueError` when it is built.
+- `route` raises `ValueError` for `None` or an unknown name: the message has then not been through the whole pipeline.
+- `LLMProviderError` and the chain's other errors reach the caller unchanged.
+
+**Both question intents go to the same handler**, which tries the spreadsheets first and the text documents otherwise
+([in chat](tabular-answer-modes.md#in-chat)). Excluding either kind of file by intent could miss the answer.
+
+**`unsupported` is our choice**: the plan names no handler for it. The fixed reply says what the assistant can do.
+
+**The billing FAQ knows no prices, plans, refund rules or contacts**, because there is no billing module yet (Phase 5). It
+says that the assistant can't see or change accounts, and refers the user to an administrator of their organization or
+whoever provides the service. Its prompt forbids stating anything else.
+
+Known limits:
+
+- The handlers see only the message, not the conversation, like the generation chain.
+- That the LLM keeps to the facts, and doesn't answer other questions as chitchat, is only asked for in the prompt. The
+  answer isn't checked.
+- A question that is wrongly classified as one of the last three intents isn't looked up. Both prompts tell the LLM to
+  point the user to asking about their documents, and so does the fixed reply.
+
+For STORY-044:
+
+- `ChatService` takes a chain and a streamer. It needs the router instead, and per message the intent and
+  `masked_entities` to store.
+- `get_generation_chain_builder` in `app/api/chat.py` keeps the LLM provider to itself, but intent classification and
+  `build_message_router` need it too. It also requires the embedding provider, so without its key small talk would get a
+  503 as well.
+- Call `route` before storing the question, so that a wiring mistake leaves nothing behind.
+
 ## Config knobs
 
-Intent classification has none of its own. Its LLM is whichever `ILLMProvider` it is given, normally the one of
-`llm.active`.
+Intent classification and routing have none of their own. Their LLM is whichever `ILLMProvider` they are given, normally
+the one of `llm.active`. `BillingFaqHandler` sets the temperature to 0; `ChitchatHandler` uses the configured one.
 
 
 - `safety.rate_limit.requests_per_minute` (env fallback `SAFETY_RATE_LIMIT_RPM`) — the limit per user.
@@ -324,7 +371,7 @@ elsewhere), so it is set in code. Defaults are in
 
 - Location: `backend/tests/unit/domain/safety/` (`test_pipeline.py`, `test_schema_validation.py`,
   `test_sanitization.py`, `test_pii_masking.py`, `test_prompt_injection.py`, `test_moderation.py`,
-  `test_rate_limit.py`, `test_intent.py`), for moderation also `backend/tests/unit/infrastructure/moderation/` and
+  `test_rate_limit.py`, `test_intent.py`, `test_routing.py`), for moderation also `backend/tests/unit/infrastructure/moderation/` and
   `backend/tests/unit/core/test_moderation_provider_factory.py`, and for the rate limit also
   `backend/tests/unit/infrastructure/rate_limit/` and `backend/tests/integration/safety/`
 - Run with: `pytest tests/unit/domain/safety tests/unit/infrastructure/moderation
@@ -350,6 +397,9 @@ elsewhere), so it is set in code. Defaults are in
 - Intent classification: clear messages of every intent, for which the LLM is not called; ambiguous ones, for which it is
   called once; a failing, slow or invalid LLM; the prompt, the log, and the time for repetitive text. The LLM is a fake,
   so how well a real one classifies is not tested. Add a misjudged message to the lists before changing a rule.
+- Routing: the handler of each intent; that only the question intents reach the chain, and only small talk and billing the
+  LLM; missing handlers and unknown intents; streaming, closing a stream early, LLM errors, and the prompts. The chain and
+  the LLM are fakes, so what a real model replies is not tested.
 - `test_pii_masking.py` needs spaCy's native libraries. Windows Smart App Control or a similar policy can block
   them ("An Application Control policy has blocked this file"); run the tests in a Linux container then.
 - The framework, with fake handlers: order, passing on the returned context, rejection by the first, a middle and the
@@ -368,3 +418,5 @@ elsewhere), so it is set in code. Defaults are in
 - STORY-041 — `RateLimitHandler`, `IRateLimiter` and `RedisRateLimiter`.
 - STORY-042 — `IntentClassificationHandler`, `Intent`, `IntentClassifier`, `RuleIntentClassifier` and
   `LLMIntentClassifier`.
+- STORY-043 — `MessageRouter`, `IntentHandler`, `RetrievalHandler`, `ChitchatHandler`, `BillingFaqHandler` and
+  `UnsupportedHandler`.
