@@ -4,7 +4,7 @@ Routers depend on these, never on `PostgresUserRepository`/`RedisTokenBlacklist`
 `AuthService`'s constructor directly — this module is the one place that wires
 concrete infrastructure into the domain-layer `AuthService` (Dependency
 Inversion stays intact: `AuthService` itself still only imports
-`IUserRepository`).
+`IUserRepository`). The same goes for `IRateLimiter`.
 """
 
 from __future__ import annotations
@@ -15,11 +15,14 @@ from typing import Any
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 
+from app.core.config import ConfigService, get_config_service
 from app.core.repository_factory import RepositoryFactory, get_repository_factory
+from app.domain.safety import IRateLimiter
 from app.domain.users.auth_service import AuthService
 from app.domain.users.entities import Role, User
 from app.domain.users.errors import TokenRejectedError
-from app.infrastructure.auth.redis_token_blacklist import get_token_blacklist
+from app.infrastructure.auth.redis_token_blacklist import get_redis_client, get_token_blacklist
+from app.infrastructure.rate_limit.redis_rate_limiter import RedisRateLimiter
 
 #: Points Swagger/OpenAPI's "Authorize" flow at the login endpoint; token
 #: verification itself is fully handled by `get_current_user` below.
@@ -32,6 +35,13 @@ async def get_auth_service(
     """Build an `AuthService` wired to the active `IUserRepository` + blacklist."""
     user_repository = await repository_factory.get_user_repository()
     return AuthService(user_repository, get_token_blacklist())
+
+
+def get_rate_limiter(
+    config_service: ConfigService = Depends(get_config_service),
+) -> IRateLimiter:
+    """Build the `IRateLimiter`, which reads the limits in `safety.rate_limit` itself."""
+    return RedisRateLimiter(get_redis_client(), config_service)
 
 
 async def get_current_user(

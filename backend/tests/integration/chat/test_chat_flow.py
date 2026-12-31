@@ -1,9 +1,10 @@
 """Upload -> ask -> answer -> history over real infrastructure (STORY-023).
 
 Postgres, Redis (token blacklist), Qdrant, local storage, bearer-token auth and
-every factory's wiring are real; the embedding and LLM providers are offline
-fakes. The background task's body is awaited directly instead of going through
-Celery, which `tests/integration/documents/test_upload_processing.py` covers.
+every factory's wiring are real, and so is the safety pipeline (STORY-044); the
+embedding, LLM and moderation providers are offline fakes. The background task's
+body is awaited directly instead of going through Celery, which
+`tests/integration/documents/test_upload_processing.py` covers.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from app.api.documents import get_document_processing_enqueuer
 from app.core.config import ConfigService, get_config_service
 from app.core.embedding_provider_factory import get_embedding_provider_factory
 from app.core.llm_provider_factory import get_llm_provider_factory
+from app.core.moderation_provider_factory import get_moderation_provider_factory
 from app.core.repository_factory import RepositoryFactory, get_repository_factory
 from app.core.security import create_access_token
 from app.core.settings import get_settings
@@ -36,7 +38,7 @@ from app.infrastructure.db.postgres.user_repository import PostgresUserRepositor
 from app.main import app
 from app.maintenance.orphaned_vectors import clean_up
 from app.workers import ingestion_tasks
-from tests.fakes import FakeEmbeddingProvider
+from tests.fakes import FakeEmbeddingProvider, FakeModerationProvider
 
 QUESTION = "How long is the warranty?"
 FACT = "The warranty of the Zephyr kettle lasts 27 months."
@@ -72,6 +74,8 @@ async def client(
     token_blacklist: RedisTokenBlacklist,
     fresh_postgres_sessionmaker_cache: None,
     fresh_qdrant_client_cache: None,
+    fresh_redis_client_cache: None,
+    moderation: FakeModerationProvider,
     llm: FakeLLM,
     tmp_path: Path,
 ) -> AsyncIterator[AsyncClient]:
@@ -96,6 +100,9 @@ async def client(
             get_vector_store_factory: factories["get_vector_store_factory"],
             get_embedding_provider_factory: factories["get_embedding_provider_factory"],
             get_llm_provider_factory: lambda: SimpleNamespace(get=AsyncMock(return_value=llm)),
+            get_moderation_provider_factory: lambda: SimpleNamespace(
+                get=AsyncMock(return_value=moderation)
+            ),
             get_document_processing_enqueuer: lambda: lambda document_id: None,
         }
     )

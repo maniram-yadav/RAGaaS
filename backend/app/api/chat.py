@@ -1,10 +1,8 @@
 """`/api/chat/*` and `/api/conversations/*` routers (STORY-023, streaming: STORY-024A).
 
 Thin adapters over `ChatService`/`ConversationService`; the interfaces those
-need are resolved here through their factories. Messages go straight to
-retrieval and generation: there is no safety pipeline or intent routing yet
-(STORY-044). Until then, every question is first compared with the columns of
-the org's spreadsheets (STORY-033).
+need are resolved here through their factories. Every message goes through the
+safety pipeline first, and its intent decides what answers it (STORY-044).
 """
 
 from __future__ import annotations
@@ -17,18 +15,22 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, StringConstraints
 from starlette.types import Send
 
-from app.api.deps import get_current_user, org_id_for
+from app.api.deps import get_current_user, get_rate_limiter, org_id_for
 from app.core.config import ConfigService, get_config_service
 from app.core.embedding_provider_factory import (
     EmbeddingProviderFactory,
     get_embedding_provider_factory,
 )
 from app.core.llm_provider_factory import LLMProviderFactory, get_llm_provider_factory
+from app.core.moderation_provider_factory import (
+    ModerationProviderFactory,
+    get_moderation_provider_factory,
+)
 from app.core.repository_factory import RepositoryFactory, get_repository_factory
 from app.core.vector_store_factory import VectorStoreFactory, get_vector_store_factory
 from app.domain.chat import (
@@ -40,8 +42,9 @@ from app.domain.chat import (
     ConversationService,
     IConversationRepository,
     Message,
+    MessageRejectedError,
 )
-from app.domain.generation import GenerationChainBuilder, LLMProviderError
+from app.domain.generation import GenerationChainBuilder, ILLMProvider, LLMProviderError
 from app.domain.processing import (
     AnswerMode,
     EmbeddingMatchColumnSelector,
@@ -53,6 +56,25 @@ from app.domain.processing.filter_extraction import FilterExtractor
 from app.domain.processing.llm_column_selector import LLMFunctionCallColumnSelector
 from app.domain.processing.row_lookup import RowLookupAnswerer
 from app.domain.retrieval import SemanticRetriever, TabularFirstRetriever, TabularRetriever
+from app.domain.safety import (
+    ContentModerationHandler,
+    IntentClassificationHandler,
+    IRateLimiter,
+    LLMIntentClassifier,
+    MessageRouter,
+    ModerationProviderError,
+    PipelineHandler,
+    PromptInjectionHandler,
+    RateLimiterError,
+    RateLimitHandler,
+    Rejection,
+    RetrievalHandler,
+    RuleIntentClassifier,
+    SafetyPipelineRunner,
+    SanitizationHandler,
+    SchemaValidationHandler,
+    build_message_router,
+)
 from app.domain.users.entities import User
 
 logger = logging.getLogger(__name__)
@@ -164,6 +186,16 @@ class AnswerFailedResponse(BaseModel):
         )
 
 
+class MessageRejectedResponse(BaseModel):
+    """Body of a 400 or 429: the safety pipeline refused the message.
+
+    `detail` is for the user, and `code` a stable name such as `prompt_injection`.
+    """
+
+    detail: str
+    code: str
+
+
 async def get_conversation_repository(
     repository_factory: RepositoryFactory = Depends(get_repository_factory),
 ) -> IConversationRepository:
@@ -178,10 +210,31 @@ def get_conversation_service(
     return ConversationService(repository)
 
 
+def _not_configured(exc: Exception) -> HTTPException:
+    logger.error("Chat is not configured: %s", exc)
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Chat is not available"
+    )
+
+
+async def get_llm_provider(
+    llm_provider_factory: LLMProviderFactory = Depends(get_llm_provider_factory),
+) -> ILLMProvider:
+    """Resolve the active `ILLMProvider`, once for everything in a request that needs it.
+
+    Raises:
+        fastapi.HTTPException: 503 if it has no credentials.
+    """
+    try:
+        return await llm_provider_factory.get()
+    except LLMProviderError as exc:
+        raise _not_configured(exc) from exc
+
+
 async def get_generation_chain_builder(
     embedding_provider_factory: EmbeddingProviderFactory = Depends(get_embedding_provider_factory),
     vector_store_factory: VectorStoreFactory = Depends(get_vector_store_factory),
-    llm_provider_factory: LLMProviderFactory = Depends(get_llm_provider_factory),
+    llm_provider: ILLMProvider = Depends(get_llm_provider),
     repository_factory: RepositoryFactory = Depends(get_repository_factory),
 ) -> GenerationChainBuilder:
     """Set up the chain with the active providers.
@@ -193,12 +246,8 @@ async def get_generation_chain_builder(
     try:
         embedding_provider = await embedding_provider_factory.get()
         vector_store = await vector_store_factory.get()
-        llm_provider = await llm_provider_factory.get()
-    except (EmbeddingProviderError, LLMProviderError) as exc:
-        logger.error("Chat is not configured: %s", exc)
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Chat is not available"
-        ) from exc
+    except EmbeddingProviderError as exc:
+        raise _not_configured(exc) from exc
     tabular_store = await repository_factory.get_tabular_store()
     tabular = TabularRetriever(
         await repository_factory.get_document_repository(),
@@ -220,9 +269,77 @@ async def get_generation_chain_builder(
     return GenerationChainBuilder(retriever, llm_provider).with_citations()
 
 
+def get_pii_masking_handler() -> PipelineHandler:
+    """Build the `PiiMaskingHandler`.
+
+    Imported here because it loads spaCy, whose native libraries some systems block:
+    only chat is unavailable then, not the whole backend. The first import takes
+    seconds, but FastAPI calls a dependency that isn't async in a thread.
+
+    Raises:
+        fastapi.HTTPException: 503 if it can't be loaded. No message may pass unmasked.
+    """
+    try:
+        from app.domain.safety.pii_masking import PiiMaskingHandler
+    except ImportError as exc:
+        raise _not_configured(exc) from exc
+    return PiiMaskingHandler()
+
+
+async def get_safety_pipeline(
+    pii_masking_handler: PipelineHandler = Depends(get_pii_masking_handler),
+    moderation_provider_factory: ModerationProviderFactory = Depends(
+        get_moderation_provider_factory
+    ),
+    rate_limiter: IRateLimiter = Depends(get_rate_limiter),
+    llm_provider: ILLMProvider = Depends(get_llm_provider),
+    config_service: ConfigService = Depends(get_config_service),
+) -> SafetyPipelineRunner:
+    """Set up every check of an inbound message, in the order of plan §4.6.
+
+    The order matters for security: whatever sends the text elsewhere, which is
+    moderation and the LLM, comes after PII masking.
+
+    Raises:
+        fastapi.HTTPException: 503 if the moderation provider has no credentials.
+    """
+    section = {
+        **config_service.default_section("safety"),
+        **await config_service.get("safety"),
+    }
+    max_length = int(section["max_message_length"])
+    try:
+        moderation_provider = await moderation_provider_factory.get()
+    except ModerationProviderError as exc:
+        raise _not_configured(exc) from exc
+    return SafetyPipelineRunner(
+        [
+            SchemaValidationHandler(max_length),
+            SanitizationHandler(max_length),
+            pii_masking_handler,
+            PromptInjectionHandler(),
+            ContentModerationHandler(moderation_provider),
+            RateLimitHandler(rate_limiter),
+            IntentClassificationHandler(
+                [RuleIntentClassifier(), LLMIntentClassifier(llm_provider)]
+            ),
+        ]
+    )
+
+
+def get_message_router(
+    chain_builder: GenerationChainBuilder = Depends(get_generation_chain_builder),
+    llm_provider: ILLMProvider = Depends(get_llm_provider),
+) -> MessageRouter:
+    """Build the router from a checked message's intent to what answers it."""
+    retrieval = RetrievalHandler(chain_builder.build(), chain_builder.build_streaming())
+    return build_message_router(retrieval, llm_provider)
+
+
 async def get_chat_service(
     repository: IConversationRepository = Depends(get_conversation_repository),
-    chain_builder: GenerationChainBuilder = Depends(get_generation_chain_builder),
+    pipeline: SafetyPipelineRunner = Depends(get_safety_pipeline),
+    message_router: MessageRouter = Depends(get_message_router),
     config_service: ConfigService = Depends(get_config_service),
 ) -> ChatService:
     """Build the `ChatService` with the configured `retrieval.top_k`."""
@@ -230,27 +347,45 @@ async def get_chat_service(
         **config_service.default_section("retrieval"),
         **await config_service.get("retrieval"),
     }
-    return ChatService(
-        repository,
-        chain_builder.build(),
-        int(section["top_k"]),
-        chain_builder.build_streaming(),
-    )
+    return ChatService(repository, pipeline, message_router, int(section["top_k"]))
 
 
 def _not_found() -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found")
 
 
+#: By rejection code. The others, also those of handlers added later, are a 400: the
+#: message itself is the problem, and sending it again doesn't help.
+_REJECTION_STATUSES = {"rate_limited": status.HTTP_429_TOO_MANY_REQUESTS}
+
+
+def _rejected(rejection: Rejection) -> JSONResponse:
+    body = MessageRejectedResponse(detail=rejection.message, code=rejection.code)
+    return JSONResponse(
+        body.model_dump(),
+        _REJECTION_STATUSES.get(rejection.code, status.HTTP_400_BAD_REQUEST),
+    )
+
+
+def _check_failed(exc: ModerationProviderError | RateLimiterError) -> HTTPException:
+    logger.error("A message could not be checked: %s", exc)
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Your message could not be checked. Please try again.",
+    )
+
+
 async def _answer(
-    chat_service: ChatService, user: User, question: str, conversation_id: UUID | None
+    chat_service: ChatService, user: User, text: str, conversation_id: UUID | None
 ) -> ChatMessageResponse | JSONResponse:
     try:
-        answer = await chat_service.send_message(
-            org_id_for(user), user.id, question, conversation_id
-        )
+        answer = await chat_service.send_message(org_id_for(user), user.id, text, conversation_id)
     except ConversationNotFoundError as exc:
         raise _not_found() from exc
+    except MessageRejectedError as exc:
+        return _rejected(exc.rejection)
+    except (ModerationProviderError, RateLimiterError) as exc:
+        raise _check_failed(exc) from exc
     except AnswerGenerationError as exc:
         body = AnswerFailedResponse.for_conversation(exc.conversation_id)
         return JSONResponse(body.model_dump(mode="json"), status.HTTP_502_BAD_GATEWAY)
@@ -310,15 +445,30 @@ async def _events(stream: AnswerStream) -> AsyncGenerator[str, None]:
 
 
 async def _stream_answer(
-    chat_service: ChatService, user: User, question: str, conversation_id: UUID | None
-) -> StreamingResponse:
+    chat_service: ChatService, user: User, text: str, conversation_id: UUID | None
+) -> Response:
+    """Check the message before the stream starts, so that a refusal has its own status."""
     try:
         stream = await chat_service.stream_message(
-            org_id_for(user), user.id, question, conversation_id
+            org_id_for(user), user.id, text, conversation_id
         )
     except ConversationNotFoundError as exc:
         raise _not_found() from exc
+    except MessageRejectedError as exc:
+        return _rejected(exc.rejection)
+    except (ModerationProviderError, RateLimiterError) as exc:
+        raise _check_failed(exc) from exc
     return _EventStreamResponse(_events(stream))
+
+
+_REJECTION_RESPONSES: dict[int | str, dict[str, Any]] = {
+    status.HTTP_400_BAD_REQUEST: {"model": MessageRejectedResponse},
+    status.HTTP_429_TOO_MANY_REQUESTS: {"model": MessageRejectedResponse},
+}
+_ANSWER_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **_REJECTION_RESPONSES,
+    status.HTTP_502_BAD_GATEWAY: {"model": AnswerFailedResponse},
+}
 
 
 # The plan's optional path segment, `/chat/{conversation_id?}/message`, takes two routes.
@@ -326,7 +476,7 @@ async def _stream_answer(
     "/chat/message",
     response_model=ChatMessageResponse,
     status_code=status.HTTP_201_CREATED,
-    responses={status.HTTP_502_BAD_GATEWAY: {"model": AnswerFailedResponse}},
+    responses=_ANSWER_RESPONSES,
 )
 async def start_conversation(
     body: ChatMessageRequest,
@@ -341,7 +491,7 @@ async def start_conversation(
     "/chat/{conversation_id}/message",
     response_model=ChatMessageResponse,
     status_code=status.HTTP_201_CREATED,
-    responses={status.HTTP_502_BAD_GATEWAY: {"model": AnswerFailedResponse}},
+    responses=_ANSWER_RESPONSES,
 )
 async def send_message(
     conversation_id: UUID,
@@ -354,6 +504,7 @@ async def send_message(
 
 
 _STREAM_RESPONSES: dict[int | str, dict[str, Any]] = {
+    **_REJECTION_RESPONSES,
     status.HTTP_200_OK: {
         "description": (
             "Server-sent events with JSON data: `conversation` {conversation_id}, then `delta` "
@@ -371,7 +522,7 @@ async def start_conversation_streaming(
     body: ChatMessageRequest,
     current_user: User = Depends(get_current_user),
     chat_service: ChatService = Depends(get_chat_service),
-) -> StreamingResponse:
+) -> Response:
     """Stream the answer to the first message of a new conversation."""
     return await _stream_answer(chat_service, current_user, body.message, None)
 
@@ -386,7 +537,7 @@ async def send_message_streaming(
     body: ChatMessageRequest,
     current_user: User = Depends(get_current_user),
     chat_service: ChatService = Depends(get_chat_service),
-) -> StreamingResponse:
+) -> Response:
     """Stream the answer to a message in one of the caller's conversations."""
     return await _stream_answer(chat_service, current_user, body.message, conversation_id)
 

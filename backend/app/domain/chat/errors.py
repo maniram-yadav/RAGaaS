@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from app.domain.safety import Rejection
+
 
 class ConversationNotFoundError(Exception):
     """The conversation doesn't exist, or the caller may not access it.
@@ -16,6 +18,14 @@ class ConversationNotFoundError(Exception):
     def __init__(self, conversation_id: UUID) -> None:
         self.conversation_id = conversation_id
         super().__init__(f"No conversation found with id {conversation_id!s}")
+
+
+class MessageRejectedError(Exception):
+    """The safety pipeline refused the message; nothing of it is stored."""
+
+    def __init__(self, rejection: Rejection) -> None:
+        self.rejection = rejection
+        super().__init__(f"Message rejected: {rejection.code}")
 
 
 class AnswerGenerationError(Exception):

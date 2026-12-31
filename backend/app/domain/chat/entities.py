@@ -51,10 +51,10 @@ class Message:
     role: MessageRole
     content_markdown: str
     id: UUID = field(default_factory=uuid4)
-    # Set by intent classification (STORY-042).
+    # Of a user message: what intent classification found.
     intent: str | None = None
     sources_json: list[dict[str, Any]] | None = None
-    # Set by PII masking (STORY-038): what was masked, never the raw value.
+    # Of a user message: what PII masking found, never the raw value.
     masked_entities_json: list[dict[str, Any]] | None = None
     tokens_used: int | None = None
     latency_ms: int | None = None

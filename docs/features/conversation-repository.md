@@ -15,8 +15,8 @@ In `app.domain.chat`:
   `created_at`, `updated_at`. `updated_at` is the time of the last message.
 - `Message` — `id`, `conversation_id`, `role`, `content_markdown`, `intent`, `sources_json`,
   `masked_entities_json`, `tokens_used`, `latency_ms`, `created_at`. The five fields from `intent` to
-  `latency_ms` are nullable. `intent` stays `None` until STORY-044 and `masked_entities_json` until
-  STORY-038. `sources_json=[]` ("no sources") is distinct from `None` ("not known").
+  `latency_ms` are nullable. `intent` and `masked_entities_json` are set on user messages, except on
+  those stored before STORY-044. `sources_json=[]` ("no sources") is distinct from `None` ("not known").
 - `MessageRole` — `USER`, `ASSISTANT`; a `str` enum, stored as text.
 - `ConversationHistory` — a `Conversation` and its `messages`, oldest first.
 - `IConversationRepository`:

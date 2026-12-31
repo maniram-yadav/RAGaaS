@@ -2,11 +2,11 @@
 
 ## Overview
 
-Answers a question from the organization's documents and keeps the conversation: `POST /api/chat/message` runs
+Answers a question from the organization's documents and keeps the conversation: `POST /api/chat/message` checks the
+message with the [safety pipeline](safety-pipeline.md), has the handler for its intent answer it, normally with
 [retrieval](retrieval.md) and the [generation chain](generation-chain.md), and stores both turns through the
 [conversation repository](conversation-repository.md). This is v1 of the chat part of plan §4.5/§7. Questions
-about spreadsheets get [tabular answers](tabular-answer-modes.md#in-chat). The [safety pipeline and
-intent routing](safety-pipeline.md) are not used here until STORY-044.
+about spreadsheets get [tabular answers](tabular-answer-modes.md#in-chat).
 
 ## Interfaces / contracts
 
@@ -25,9 +25,10 @@ Every route needs a bearer token.
 The request body is `{"message": "..."}`. The answer is `{"conversation_id", "message"}`, where `message` has the
 same shape as in the history: `id`, `role`, `content_markdown`, `sources`, `tokens_used`, `latency_ms`, `created_at`.
 
-- `app.domain.chat.ChatService(repository, chain, top_k, answer_streamer=None)` —
-  `send_message(org_id, user_id, question, conversation_id=None)`, and `stream_message` with the same parameters,
-  which needs `answer_streamer`.
+- `app.domain.chat.ChatService(repository, pipeline, router, top_k)` — with a `SafetyPipelineRunner` and a
+  `MessageRouter`; `send_message(org_id, user_id, text, conversation_id=None)`, and `stream_message` with the same
+  parameters.
+- `app.domain.chat.MessageRejectedError` — the pipeline refused the message; carries the `Rejection`.
 - `app.domain.chat.AnswerStream` — returned by `stream_message` once the question is stored: `conversation_id` and
   `pieces`, which yields raw text and finally the stored `Message`.
 - `app.domain.chat.ConversationService(repository)` — `list_conversations`, `get_conversation`, `delete_conversation`,
@@ -78,7 +79,7 @@ data: {"conversation_id": "7f0c...", "message": {"id": "...", "role": "assistant
 - Answers from spreadsheets have no `delta`, because their numbers are checked first.
 - `error` has the body of the non-streaming `502`. It covers every failure after the stream started, including
   retrieval and saving the answer. If the conversation was deleted meanwhile, retrying in it gives a `404`.
-- `401`, `404`, `422` and `503` are decided before the stream starts and are ordinary JSON responses.
+- `400`, `401`, `404`, `422`, `429` and `503` are decided before the stream starts and are ordinary JSON responses.
 - **Disconnecting** stops the LLM call and stores no answer; the question is kept. A disconnect after the model has
   finished may come too late to prevent storing the complete answer.
 - The routes are `POST`, so browsers must read them with `fetch`; `EventSource` can't send a body.
@@ -90,23 +91,27 @@ data: {"conversation_id": "7f0c...", "message": {"id": "...", "role": "assistant
 - **`sources`** lists every chunk the model was given. `number` is the `n` of the answer's `[n]` markers and `cited`
   says whether the answer uses it. Chunk text is not included. It is `null` for user messages.
 - **`tokens_used`** is the total the LLM provider reported for the answer, `null` if it reported none. The question's
-  embedding is not counted, nor are calls that fail or that work out which columns of a spreadsheet are meant.
-- **`latency_ms`** covers retrieval and generation, not building the providers or database writes.
-- **Errors:** `422` for a blank message and `503` if a provider has no API key; neither stores anything. `502` if
+  embedding is not counted, nor are calls that classify the intent, that fail or that work out which columns of a spreadsheet are meant.
+- **`latency_ms`** covers retrieval and generation, not the checks, building the providers or database writes.
+- **Refused messages:** `400`, or `429` over the rate limit, with `{"detail", "code"}`: a sentence for the user and a
+  stable name such as `prompt_injection`. Nothing is stored. See [the table](safety-pipeline.md#in-chat).
+- **Masking:** personal data and secrets in a message are replaced before anything is stored or sent on, so the history
+  can show `***MASKED***` where the user typed something else.
+- **Errors:** `422` for a blank message, `503` if a provider has no API key or a check fails; neither stores anything. `502` if
   retrieval or generation fails: the question stays stored without an answer, and the body names the
   `conversation_id`. Retry there; the question then appears twice in the history.
 - **No memory:** earlier messages are not given to the model, so "and the second one?" is not understood.
-- **No limits:** message length and request rate are unchecked until STORY-036 and STORY-041.
 - The title is the first question, shortened to 80 characters.
 - **Deleted documents** are not used for new answers, see
   [deleting a document](document-upload.md#deleting-a-document). Stored answers keep what they quoted.
-- **Slow setup:** the OpenAI clients are rebuilt for every question. On the development machine each took about
+- **Slow setup:** the OpenAI clients, also the one for moderation, are rebuilt for every message, before it is checked. On the development machine each took about
   0.7 s, blocking the server's event loop meanwhile.
 
 ## Config knobs
 
 - `system_config.retrieval.top_k` (default `5`, env fallback `RETRIEVAL_TOP_K`) — chunks given to the model per
   question; at least 1.
+- Those of the [safety pipeline](safety-pipeline.md#config-knobs).
 - Those of the [LLM](llm-providers.md#config-knobs) and
   [embedding provider and vector store](embeddings-and-vectorstore.md#config-knobs).
 
@@ -114,17 +119,21 @@ See [docs/reference/configuration.md](../reference/configuration.md) for the ful
 
 ## Testing
 
-Run from `backend/`. Only the last command needs Docker:
+Run from `backend/`. The last command needs Docker, and a system that doesn't block spaCy's native libraries:
 
 ```
-pytest tests/unit/domain/chat tests/e2e/test_chat.py tests/e2e/test_chat_stream.py -q
+pytest tests/unit/domain/chat tests/e2e/test_chat.py tests/e2e/test_chat_stream.py tests/e2e/test_chat_safety.py -q
 pytest tests/integration/chat -q
 ```
 
-- `tests/unit/domain/chat/test_service.py` — both turns stored, sources, title, follow-ups, each failure type,
+- `tests/unit/domain/chat/test_service.py` — that only the checked text is stored and used, rejections, both turns stored, sources, title, follow-ups, each failure type,
   isolation by user and org.
 - `tests/e2e/test_chat.py` — the HTTP API over in-memory fakes: response shapes, `top_k` from config, every error
   status, isolation.
+- `tests/e2e/test_chat_safety.py` — every route with every outcome of the pipeline: masking, rejections, failing checks,
+  each intent, and masking libraries that can't be loaded. The checks that need other systems are fakes, and so is masking.
+- `tests/integration/chat/test_safety_pipeline.py` — STORY-044's six scenarios, with and without streaming, with the real
+  masking and rate limiter; only moderation, the LLM and the embeddings are fakes.
 - `tests/integration/chat/test_chat_flow.py` — upload → ask → answer → history over real Postgres, Redis and Qdrant,
   with fake embedding and LLM providers. It awaits the background task's body directly instead of using a Celery
   worker, which `tests/integration/documents/test_upload_processing.py` covers. Also asks again after the document is
@@ -142,3 +151,4 @@ pytest tests/integration/chat -q
 - STORY-033 — answers from spreadsheets.
 - STORY-033A — `table` in `sources`.
 - STORY-024A — the streaming routes, `AnswerStream`, `ChatService.stream_message`.
+- STORY-044 — the safety pipeline and routing in all four message routes.

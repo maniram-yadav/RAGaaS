@@ -41,6 +41,62 @@ from app.domain.processing import (
     TabularColumnProfile,
     Vector,
 )
+from app.domain.safety import (
+    ExhaustedLimit,
+    IModerationProvider,
+    IRateLimiter,
+    MessageContext,
+    ModerationResult,
+    PipelineHandler,
+)
+
+
+def is_classification(prompt: str) -> bool:
+    """Whether `prompt` is the one of intent classification, which precedes the answer's."""
+    return prompt.startswith("Classify a message")
+
+
+class FakeModerationProvider(IModerationProvider):
+    """Blocks nothing, unless `blocked` names categories. Records the texts it gets."""
+
+    def __init__(self) -> None:
+        self.blocked: tuple[str, ...] = ()
+        self.error: Exception | None = None
+        self.texts: list[str] = []
+
+    async def check(self, text: str) -> ModerationResult:
+        self.texts.append(text)
+        if self.error is not None:
+            raise self.error
+        return ModerationResult(self.blocked)
+
+
+class FakeRateLimiter(IRateLimiter):
+    """Lets everything pass, unless `exhausted` is set. Records who asked."""
+
+    def __init__(self) -> None:
+        self.exhausted: ExhaustedLimit | None = None
+        self.error: Exception | None = None
+        self.calls: list[tuple[str, UUID]] = []
+
+    async def acquire(self, org_id: str, user_id: UUID) -> ExhaustedLimit | None:
+        self.calls.append((org_id, user_id))
+        if self.error is not None:
+            raise self.error
+        return self.exhausted
+
+
+class EmailMaskingHandler(PipelineHandler):
+    """Stands in for `PiiMaskingHandler`, whose native libraries some systems block.
+
+    It only knows e-mail addresses. The real one has its own unit tests, and runs in
+    `tests/integration/chat`.
+    """
+
+    async def handle(self, context: MessageContext) -> MessageContext:
+        context.text, count = re.subn(r"\S+@\S+\w", "***MASKED***", context.text)
+        context.masked_entities = [{"category": "email", "count": count}] if count else []
+        return context
 
 
 class InMemoryDocumentRepository(IDocumentRepository):
@@ -448,6 +504,8 @@ class ConditionReadingLLM(ILLMProvider):
 class StreamingLLM(ILLMProvider):
     """Streams `pieces` one by one, raising any that is an error.
 
+    Asked for the intent of a message, it says `qa_document`. `prompts` leaves that out.
+
     `may_continue` starts out set. Clear it to hold the stream after its first
     piece, as a model that is still generating would.
     """
@@ -464,6 +522,8 @@ class StreamingLLM(ILLMProvider):
     async def generate(
         self, prompt: str, *, temperature: float | None = None, max_tokens: int | None = None
     ) -> LLMResponse:
+        if is_classification(prompt):
+            return LLMResponse("qa_document")
         raise NotImplementedError("A streamed answer must not use the blocking call")
 
     async def stream(
@@ -483,6 +543,33 @@ class StreamingLLM(ILLMProvider):
             yield LLMResponse(text, self.tokens_used)
         finally:
             self.stopped.set()
+
+
+class RoutedChatLLM(ILLMProvider):
+    """Plays every part of the LLM in chat, told apart by the prompt.
+
+    `intent` is what it classifies every message as; the rules may decide before it is
+    asked. `prompts` holds every prompt.
+    """
+
+    ANSWERS = {
+        "Answer the question": "Revenue grew 12% [1].",
+        "You are an assistant": "Hello! Ask me about your documents.",
+        "A user asked an assistant about their account": "Please ask your administrator.",
+    }
+
+    def __init__(self) -> None:
+        self.intent = "qa_document"
+        self.prompts: list[str] = []
+
+    async def generate(
+        self, prompt: str, *, temperature: float | None = None, max_tokens: int | None = None
+    ) -> LLMResponse:
+        self.prompts.append(prompt)
+        if is_classification(prompt):
+            return LLMResponse(self.intent)
+        [answer] = [text for start, text in self.ANSWERS.items() if prompt.startswith(start)]
+        return LLMResponse(answer, tokens_used=42)
 
 
 def parse_events(body: str) -> list[tuple[str, dict[str, Any]]]:
@@ -531,6 +618,8 @@ class SpreadsheetChatLLM(ILLMProvider):
     async def generate(
         self, prompt: str, *, temperature: float | None = None, max_tokens: int | None = None
     ) -> LLMResponse:
+        if is_classification(prompt):
+            return LLMResponse("qa_tabular")
         if prompt.startswith("Choose the columns"):
             if self.selection is None:
                 nothing = {"table": None, "columns": [], "mode": "descriptive"}

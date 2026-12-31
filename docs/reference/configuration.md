@@ -37,8 +37,8 @@ template files in sync in one pass.
 | `payment` | `active` | Which `IPaymentProvider` is active | `stripe` (`stripe` \| `razorpay` \| `paypal`) |
 | `vectorstore` | `active` | Which `IVectorStore` is active | `qdrant` |
 | `retrieval` | `top_k` | How many chunks are retrieved and put in the prompt for each chat question; must be at least 1 (STORY-023) | `5` |
-| `safety` | `max_message_length` | Max characters in a chat message, not counting whitespace around it; must be at least 1 (STORY-036). Not applied until the safety pipeline is wired into chat (STORY-044) | `4000` |
-| `safety` | `rate_limit.requests_per_minute` | Chat messages per minute for each user, as a token bucket: also the size of a burst; must be at least 1 (STORY-041). Not applied until the safety pipeline is wired into chat (STORY-044) | `60` |
+| `safety` | `max_message_length` | Max characters in a chat message, not counting whitespace around it; must be at least 1 (STORY-036) | `4000` |
+| `safety` | `rate_limit.requests_per_minute` | Chat messages per minute for each user, as a token bucket: also the size of a burst; must be at least 1 (STORY-041) | `60` |
 | `safety` | `rate_limit.org_requests_per_minute` | The same for all users of an organization together (STORY-041) | `600` |
 | `safety` | `moderation.active` | Which `IModerationProvider` is active | `openai` |
 | `ingestion` | `max_upload_size_bytes` | Max accepted size for `POST /api/documents/upload` (STORY-010) | `20971520` (20 MiB) |
@@ -75,7 +75,7 @@ Credentials/secrets are **never** stored here, even for an "active" provider —
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY`/`_ENDPOINT`, `OLLAMA_BASE_URL` | LLM/embedding provider credentials |
 | `LOCAL_STORAGE_BASE_PATH`, `AWS_*`, `GCS_BUCKET`, `GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_STORAGE_*` | Storage provider credentials/targets |
 | `STRIPE_*`, `RAZORPAY_*`, `PAYPAL_*` | Payment provider credentials |
-| `OPENAI_MODERATION_API_KEY` | Moderation provider credential |
+| `OPENAI_MODERATION_API_KEY` | Moderation provider credential. Required for chat: without it every message gets a 503 (STORY-044) |
 | `NEXT_PUBLIC_API_BASE_URL` | Frontend → backend API base URL |
 | `NEXT_PUBLIC_SITE_URL` | Canonical frontend origin used to build absolute URLs in `frontend/app/sitemap.ts`/`robots.ts` (STORY-007) |
 

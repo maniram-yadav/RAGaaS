@@ -96,7 +96,7 @@ which are the columns the result was made with or shows:
 - **A question may need up to five LLM calls:** selection and conditions, each asked at most twice, and the narrative. Even
   questions about text documents cost a selection call if the org has spreadsheets. [Routing by
   intent](safety-pipeline.md#routing) doesn't change that, because a message alone often doesn't show which kind of file has
-  the answer. It will only spare small talk, billing questions and unsupported requests, once STORY-044 wires it into chat.
+  the answer. It only spares small talk, billing questions and unsupported requests. Classifying the intent can take one more call.
   `tokens_used` only counts the last call.
 - If the selection wrongly picks a table with confidence, text documents that know the answer aren't consulted.
 - All columns of all spreadsheets go into one prompt. If that exceeds the model's limit, only the deterministic match is

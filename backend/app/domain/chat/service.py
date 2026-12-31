@@ -10,13 +10,14 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from langchain_core.runnables import Runnable
-
 from app.domain.chat.entities import Conversation, ConversationHistory, Message, MessageRole
-from app.domain.chat.errors import AnswerGenerationError, ConversationNotFoundError
+from app.domain.chat.errors import (
+    AnswerGenerationError,
+    ConversationNotFoundError,
+    MessageRejectedError,
+)
 from app.domain.chat.repository import IConversationRepository
 from app.domain.generation import (
-    AnswerStreamer,
     GeneratedAnswer,
     GenerationRequest,
     InvalidMarkdownError,
@@ -24,6 +25,7 @@ from app.domain.generation import (
 )
 from app.domain.processing import ChunkFilter, EmbeddingProviderError, VectorStoreError
 from app.domain.retrieval import RetrievedChunk, TableResult
+from app.domain.safety import IntentHandler, MessageContext, MessageRouter, SafetyPipelineRunner
 
 logger = logging.getLogger(__name__)
 
@@ -91,72 +93,76 @@ class AnswerStream:
 
 
 class ChatService:
-    """Answers questions with the generation chain and records both turns.
+    """Checks each message, has the handler for its intent answer it, and records both turns.
 
-    `chain` must include the citation step, and `top_k` is the number of chunks
-    each answer may be based on. `answer_streamer` is the chain's streaming
-    variant, needed only for `stream_message`.
+    `pipeline` must mask PII and end with intent classification. Only the text it
+    returns is stored or used; the text the user sent goes nowhere else. `top_k` is
+    the number of chunks each answer may be based on.
     """
 
     def __init__(
         self,
         repository: IConversationRepository,
-        chain: Runnable[GenerationRequest, GeneratedAnswer],
+        pipeline: SafetyPipelineRunner,
+        router: MessageRouter,
         top_k: int,
-        answer_streamer: AnswerStreamer | None = None,
     ) -> None:
         self._repository = repository
         self._conversations = ConversationService(repository)
-        self._chain = chain
+        self._pipeline = pipeline
+        self._router = router
         self._top_k = top_k
-        self._answer_streamer = answer_streamer
 
     async def send_message(
-        self, org_id: str, user_id: UUID, question: str, conversation_id: UUID | None = None
+        self, org_id: str, user_id: UUID, text: str, conversation_id: UUID | None = None
     ) -> Message:
-        """Answer `question` from the org's documents and return the stored answer.
+        """Check and answer the message `text`, and return the stored answer.
 
-        Starts a new conversation if `conversation_id` is `None`. The question
-        is stored first, so it is kept if answering fails; no answer is stored
-        in that case. `question` must not be blank.
+        Starts a new conversation if `conversation_id` is `None`. The checked
+        question is stored before it is answered, so it is kept if answering
+        fails; no answer is stored in that case.
 
         Raises:
             ConversationNotFoundError: if the user has no such conversation, or
                 it is deleted while the answer is being generated.
+            MessageRejectedError: if the pipeline refuses the message.
             AnswerGenerationError: if retrieval or generation fails.
+
+        Errors of a check that fails are passed on. Nothing is stored then, nor for
+        a refused message.
         """
-        conversation_id = await self._store_question(org_id, user_id, question, conversation_id)
+        question, handler = await self._check(org_id, user_id, text, conversation_id)
+        conversation_id = await self._store_question(question, conversation_id)
 
         started = time.perf_counter()
         try:
-            answer = await self._chain.ainvoke(self._request(org_id, question))
+            answer = await handler.answer(self._request(question))
         except _ANSWER_ERRORS as exc:
             raise _answer_failed(conversation_id, exc) from exc
         return await self._store_answer(org_id, conversation_id, answer, started)
 
     async def stream_message(
-        self, org_id: str, user_id: UUID, question: str, conversation_id: UUID | None = None
+        self, org_id: str, user_id: UUID, text: str, conversation_id: UUID | None = None
     ) -> AnswerStream:
         """Like `send_message`, but return the answer while it is being generated.
 
-        The question is stored before this returns.
-
-        Raises:
-            ConversationNotFoundError: if the user has no such conversation.
+        The message is checked and the question stored before this returns, so
+        only `AnswerGenerationError` and a conversation deleted meanwhile are left
+        for the stream to raise.
         """
-        if self._answer_streamer is None:
-            raise RuntimeError("This ChatService was built without an answer streamer")
-        conversation_id = await self._store_question(org_id, user_id, question, conversation_id)
-        pieces = self._stream_answer(self._answer_streamer, org_id, conversation_id, question)
-        return AnswerStream(conversation_id, pieces)
+        question, handler = await self._check(org_id, user_id, text, conversation_id)
+        conversation_id = await self._store_question(question, conversation_id)
+        return AnswerStream(
+            conversation_id, self._stream_answer(handler, conversation_id, question)
+        )
 
     async def _stream_answer(
-        self, answer_streamer: AnswerStreamer, org_id: str, conversation_id: UUID, question: str
+        self, handler: IntentHandler, conversation_id: UUID, question: MessageContext
     ) -> AsyncGenerator[str | Message, None]:
         started = time.perf_counter()
         answer: GeneratedAnswer | None = None
         try:
-            async with aclosing(answer_streamer(self._request(org_id, question))) as pieces:
+            async with aclosing(handler.stream(self._request(question))) as pieces:
                 async for piece in pieces:
                     if isinstance(piece, GeneratedAnswer):
                         answer = piece
@@ -165,25 +171,44 @@ class ChatService:
         except _ANSWER_ERRORS as exc:
             raise _answer_failed(conversation_id, exc) from exc
         if answer is None:
-            raise RuntimeError("The answer streamer ended without an answer")
-        yield await self._store_answer(org_id, conversation_id, answer, started)
+            raise RuntimeError("The answer stream ended without an answer")
+        yield await self._store_answer(question.org_id, conversation_id, answer, started)
 
-    def _request(self, org_id: str, question: str) -> GenerationRequest:
-        return GenerationRequest(question, ChunkFilter(org_id=org_id), self._top_k)
+    async def _check(
+        self, org_id: str, user_id: UUID, text: str, conversation_id: UUID | None
+    ) -> tuple[MessageContext, IntentHandler]:
+        """Return the message as the pipeline leaves it, and what answers it.
 
-    async def _store_question(
-        self, org_id: str, user_id: UUID, question: str, conversation_id: UUID | None
-    ) -> UUID:
+        Nothing is stored yet, so a refused message, a failed check or an intent
+        without a handler leaves nothing behind. The conversation comes first,
+        because a check can cost money and uses up the rate limit.
+        """
+        if conversation_id is not None:
+            await self._conversations.get_conversation(org_id, user_id, conversation_id)
+        question = await self._pipeline.run(MessageContext(org_id, user_id, text))
+        if question.rejection is not None:
+            raise MessageRejectedError(question.rejection)
+        return question, self._router.route(question.intent)
+
+    def _request(self, question: MessageContext) -> GenerationRequest:
+        return GenerationRequest(question.text, ChunkFilter(org_id=question.org_id), self._top_k)
+
+    async def _store_question(self, question: MessageContext, conversation_id: UUID | None) -> UUID:
         """Store the question, in a new conversation if none is given; returns its id."""
         if conversation_id is None:
             conversation = await self._repository.create_conversation(
-                Conversation(org_id=org_id, user_id=user_id, title=_title_from(question))
+                Conversation(question.org_id, question.user_id, _title_from(question.text))
             )
             conversation_id = conversation.id
-        else:
-            await self._conversations.get_conversation(org_id, user_id, conversation_id)
         await self._repository.add_message(
-            org_id, Message(conversation_id, MessageRole.USER, question)
+            question.org_id,
+            Message(
+                conversation_id,
+                MessageRole.USER,
+                question.text,
+                intent=question.intent,
+                masked_entities_json=question.masked_entities,
+            ),
         )
         return conversation_id
 

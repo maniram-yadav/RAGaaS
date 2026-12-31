@@ -4,9 +4,9 @@
 
 The framework for the checks an inbound chat message passes before retrieval and generation (plan §4.6): a
 Chain of Responsibility that runs handlers in order and stops at the first one that rejects the message. The
-framework and all seven handlers exist: schema validation, sanitization, PII masking, prompt-injection screening,
-content moderation, rate limiting and intent classification. [Routing](#routing) then sends the message to what answers
-it, by its intent. The chat endpoint uses neither until STORY-044, so **messages are not checked or routed yet**.
+handlers are, in this order: schema validation, sanitization, PII masking, prompt-injection screening, content
+moderation, rate limiting and intent classification. [Routing](#routing) then sends the message to what answers it, by
+its intent. All four [chat routes](chat-endpoint.md), streaming or not, go through it: [In chat](#in-chat).
 
 ## Interfaces / contracts
 
@@ -107,8 +107,7 @@ category that comes first in the code's list (password, API key, card number, em
 
 **Audit trail:** `MessageContext.masked_entities` gets one entry per category, in the shape of
 `Message.masked_entities_json`: `[{"category": "email", "count": 2}]`. It has no values, positions or lengths.
-An empty list means that nothing was found, and `None` that the message was not checked. **Nothing is stored
-yet**: STORY-044 has to copy the list into `Message.masked_entities_json`, and use the masked text everywhere.
+An empty list means that nothing was found, and `None` that the message was not checked.
 
 **If the search fails**, `PiiMaskingError` stops the message. It names the type of the original error but not
 its text, which could quote the message.
@@ -202,8 +201,7 @@ doesn't catch it, as with every failed check. So while OpenAI's moderation is do
 covers timeouts, connection errors, error statuses and malformed responses. One attempt may take 5 s; the SDK retries
 temporary failures up to twice, and the whole check ends after 10 s.
 
-STORY-044 has to turn this error into a response such as a 503, both when it calls `get()`, which raises it if the
-API key is missing, and when it runs the pipeline.
+The chat endpoint responds with a 503, also if `get()` raises the error because the API key is missing.
 
 Known limits:
 
@@ -247,12 +245,12 @@ already.
 **Changing a limit** applies without a restart, once `ConfigService`'s cache has expired. Both limits are read at
 every message. One that isn't a whole number of at least 1 raises `RateLimiterError`, so it stops all messages.
 
-For STORY-044:
+Known limits:
 
-- Respond to `rate_limited` with a 429 and to `RateLimiterError` with a 503. The time until the next token is not
-  available for a `Retry-After` header.
-- Only messages that reach this handler count. In the plan's order it comes after moderation, so messages rejected
-  earlier, and the calls to the moderation provider, are not limited. The handler can also be put first.
+- The chat endpoint's 429 has no `Retry-After` header, because the time until the next token is not known.
+- Only messages that reach this handler count. It comes after moderation, as in the plan, so messages rejected earlier
+  are not limited, and neither are the calls to the moderation provider: a user over the limit still causes one per
+  message. The LLM is only called for messages within the limit.
 
 ### Intent classification
 
@@ -285,8 +283,6 @@ Unexpected exceptions still stop the message.
 
 The intent and the classifier that found it are logged at `INFO`, without the text. An invalid answer of the LLM isn't
 logged, since it could quote the message.
-
-**Nothing is stored yet**: STORY-044 has to copy the intent into `Message.intent`.
 
 Known limits:
 
@@ -335,20 +331,39 @@ Known limits:
 - A question that is wrongly classified as one of the last three intents isn't looked up. Both prompts tell the LLM to
   point the user to asking about their documents, and so does the fixed reply.
 
-For STORY-044:
+### In chat
 
-- `ChatService` takes a chain and a streamer. It needs the router instead, and per message the intent and
-  `masked_entities` to store.
-- `get_generation_chain_builder` in `app/api/chat.py` keeps the LLM provider to itself, but intent classification and
-  `build_message_router` need it too. It also requires the embedding provider, so without its key small talk would get a
-  503 as well.
-- Call `route` before storing the question, so that a wiring mistake leaves nothing behind.
+`app/api/chat.py` builds everything per request: `get_safety_pipeline` the handlers and their order, and
+`get_message_router` the router. `ChatService` runs a message through both before it stores anything:
+
+1. The conversation must be the caller's, otherwise 404. This comes before the checks, which can cost money.
+2. The pipeline runs. A refused message ends here.
+3. `MessageRouter.route` picks the handler.
+4. The question is stored as the pipeline returned it, with `Message.intent` and `Message.masked_entities_json`, and
+   then answered. The title of a new conversation, retrieval and the LLM get only this text too.
+
+| Outcome | Status | Body |
+|---|---|---|
+| `rate_limited` | 429 | `{"detail", "code"}` |
+| Any other rejection: `message_empty`, `message_too_long`, `message_malformed`, `prompt_injection`, `content_blocked` | 400 | `{"detail", "code"}` |
+| `ModerationProviderError` or `RateLimiterError` while checking | 503 | `{"detail"}`, asking to try again |
+| No key for moderation, or the masking libraries can't be loaded | 503 | `{"detail": "Chat is not available"}` |
+| `PiiMaskingError`, or an invalid `safety.max_message_length` | 500 | |
+
+- **Nothing of a refused message is stored**, whichever handler refused it, and no conversation is created for it.
+- The code of a new handler becomes a 400 unless it is added to `_REJECTION_STATUSES`.
+- A streaming route runs the checks before the stream starts, so these are ordinary JSON responses there as well.
+- **Presidio is imported at the first chat message**, not when the backend starts, in a thread because it takes seconds. If
+  that fails, for example because Windows application control blocks spaCy's native libraries, every chat message gets a
+  503 and the rest of the backend works. No message passes unmasked. So a broken installation shows in the log at the
+  first message, not at startup.
+- The providers are set up for every message before it is checked. So chat needs the keys of the LLM, the embeddings and
+  moderation even for small talk.
 
 ## Config knobs
 
-Intent classification and routing have none of their own. Their LLM is whichever `ILLMProvider` they are given, normally
+Intent classification and routing have no settings of their own. Their LLM is whichever `ILLMProvider` they are given, normally
 the one of `llm.active`. `BillingFaqHandler` sets the temperature to 0; `ChitchatHandler` uses the configured one.
-
 
 - `safety.rate_limit.requests_per_minute` (env fallback `SAFETY_RATE_LIMIT_RPM`) — the limit per user.
 - `safety.rate_limit.org_requests_per_minute` (env fallback `SAFETY_ORG_RATE_LIMIT_RPM`) — the limit for all users
@@ -359,7 +374,7 @@ the one of `llm.active`. `BillingFaqHandler` sets the temperature to 0; `Chitcha
 - `OPENAI_MODERATION_API_KEY` (env only) — the key for `OpenAIModerationProvider`. It is required: there is no
   fallback to `OPENAI_API_KEY`, though it may be the same key.
 - `safety.max_message_length` (env fallback `SAFETY_MAX_MESSAGE_LENGTH`) — the `max_length` of both
-  handlers. Whoever builds them has to read it and pass it in; nothing does so until STORY-044.
+  handlers. Whoever builds them has to read it and pass it in; `get_safety_pipeline` does.
 
 `escape_html` is a constructor argument, not a config key: whether it is needed depends on the code that uses the text.
 
@@ -400,8 +415,9 @@ elsewhere), so it is set in code. Defaults are in
 - Routing: the handler of each intent; that only the question intents reach the chain, and only small talk and billing the
   LLM; missing handlers and unknown intents; streaming, closing a stream early, LLM errors, and the prompts. The chain and
   the LLM are fakes, so what a real model replies is not tested.
-- `test_pii_masking.py` needs spaCy's native libraries. Windows Smart App Control or a similar policy can block
+- `test_pii_masking.py`, and `tests/integration/chat`, need spaCy's native libraries. Windows Smart App Control or a similar policy can block
   them ("An Application Control policy has blocked this file"); run the tests in a Linux container then.
+- The whole pipeline in the chat endpoints: see [chat endpoint](chat-endpoint.md#testing).
 - The framework, with fake handlers: order, passing on the returned context, rejection by the first, a middle and the
   last handler, an exception in a handler, a handler used without a runner, concurrent messages, and that the
   text stays out of the log and the `repr`.
@@ -420,3 +436,4 @@ elsewhere), so it is set in code. Defaults are in
   `LLMIntentClassifier`.
 - STORY-043 — `MessageRouter`, `IntentHandler`, `RetrievalHandler`, `ChitchatHandler`, `BillingFaqHandler` and
   `UnsupportedHandler`.
+- STORY-044 — the pipeline and routing in the chat endpoints.

@@ -11,7 +11,9 @@ import pytest
 from testcontainers.qdrant import QdrantContainer
 
 from app.core.settings import get_settings
+from app.infrastructure.auth.redis_token_blacklist import get_redis_client
 from app.infrastructure.vectorstore.qdrant import get_qdrant_client
+from tests.fakes import FakeModerationProvider
 from tests.integration.documents.conftest import (  # noqa: F401 (fixtures)
     _infra_env,
     fresh_postgres_sessionmaker_cache,
@@ -34,6 +36,24 @@ def _qdrant_env(_infra_env: None) -> Iterator[None]:  # noqa: F811
         get_settings.cache_clear()
         yield
     get_settings.cache_clear()
+
+
+@pytest.fixture
+def moderation() -> FakeModerationProvider:
+    """Replaces the real provider, which is an external service."""
+    return FakeModerationProvider()
+
+
+@pytest.fixture
+async def fresh_redis_client_cache(_infra_env: None) -> AsyncIterator[None]:  # noqa: F811
+    """Let the rate limiter use a client bound to the current test's event loop."""
+    get_redis_client.cache_clear()
+    try:
+        yield
+    finally:
+        if get_redis_client.cache_info().currsize:
+            await get_redis_client().aclose()
+        get_redis_client.cache_clear()
 
 
 @pytest.fixture

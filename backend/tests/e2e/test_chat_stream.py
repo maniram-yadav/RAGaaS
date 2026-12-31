@@ -17,11 +17,16 @@ from uuid import uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient, Response
 
-from app.api.chat import _EventStreamResponse, get_conversation_repository
-from app.api.deps import get_auth_service, get_current_user
+from app.api.chat import (
+    _EventStreamResponse,
+    get_conversation_repository,
+    get_pii_masking_handler,
+)
+from app.api.deps import get_auth_service, get_current_user, get_rate_limiter
 from app.core.config import ConfigService, get_config_service
 from app.core.embedding_provider_factory import get_embedding_provider_factory
 from app.core.llm_provider_factory import get_llm_provider_factory
+from app.core.moderation_provider_factory import get_moderation_provider_factory
 from app.core.repository_factory import get_repository_factory
 from app.core.settings import Settings
 from app.core.vector_store_factory import get_vector_store_factory
@@ -31,7 +36,10 @@ from app.domain.processing import DocumentChunk, IVectorStore, ScoredChunk, Vect
 from app.domain.users.entities import User
 from app.main import app
 from tests.fakes import (
+    EmailMaskingHandler,
     FakeEmbeddingProvider,
+    FakeModerationProvider,
+    FakeRateLimiter,
     InMemoryConversationRepository,
     InMemoryRepositories,
     StreamingLLM,
@@ -79,6 +87,9 @@ async def client(
             get_embedding_provider_factory: _factory(FakeEmbeddingProvider()),
             get_vector_store_factory: _factory(vector_store),
             get_repository_factory: InMemoryRepositories,
+            get_moderation_provider_factory: _factory(FakeModerationProvider()),
+            get_rate_limiter: FakeRateLimiter,
+            get_pii_masking_handler: EmailMaskingHandler,
         }
     )
     _use_llm(StreamingLLM("##Growth\n", "Revenue “grew”\u2028", "12% [1]."))
