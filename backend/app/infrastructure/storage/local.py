@@ -9,7 +9,7 @@ branch added for this backend — it just imports this module once, listed in
 from __future__ import annotations
 
 import asyncio
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 from urllib.request import url2pathname
@@ -19,12 +19,7 @@ from app.core.settings import get_settings
 from app.core.storage_factory import register_storage_service
 from app.domain.storage.errors import StorageObjectNotFoundError
 from app.domain.storage.service import IStorageService
-
-
-def _sanitize_filename(filename: str) -> str:
-    """Strip any directory components so a crafted `filename` can't escape `base_path`."""
-    name = PurePosixPath(filename.replace("\\", "/")).name
-    return name or "file"
+from app.infrastructure.storage.filenames import sanitize_filename
 
 
 def _path_to_uri(path: Path) -> str:
@@ -51,8 +46,7 @@ class LocalFsStorage(IStorageService):
     concept here. This implementation returns the same `file://` uri unchanged
     (a served-path stub) once it has confirmed the object exists — callers
     running against local storage should not expect a browser-fetchable
-    HTTP(S) URL out of this method. STORY-046/STORY-047's `S3Storage`/
-    `GcsStorage`/`AzureBlobStorage` implement genuine expiring presigned URLs.
+    HTTP(S) URL out of this method. `S3Storage` returns genuine expiring ones.
     """
 
     def __init__(self, base_path: str | Path) -> None:
@@ -64,7 +58,7 @@ class LocalFsStorage(IStorageService):
         return self._base_path
 
     async def save(self, filename: str, content: bytes) -> str:
-        safe_name = _sanitize_filename(filename)
+        safe_name = sanitize_filename(filename)
         key = f"{uuid4().hex}_{safe_name}"
         dest = self._base_path / key
 

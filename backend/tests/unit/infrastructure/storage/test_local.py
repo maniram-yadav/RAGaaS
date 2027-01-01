@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from app.domain.storage.errors import StorageObjectNotFoundError
-from app.infrastructure.storage.local import LocalFsStorage, _sanitize_filename, _uri_to_path
+from app.infrastructure.storage.filenames import sanitize_filename
+from app.infrastructure.storage.local import LocalFsStorage, _uri_to_path
 
 
 @pytest.mark.asyncio
@@ -109,7 +110,7 @@ async def test_get_presigned_url_missing_uri_raises_storage_object_not_found(
 
 
 def test_sanitize_filename_strips_directory_components() -> None:
-    assert _sanitize_filename("../../etc/passwd") == "passwd"
-    assert _sanitize_filename("a/b/c.txt") == "c.txt"
-    assert _sanitize_filename("plain.txt") == "plain.txt"
-    assert _sanitize_filename("") == "file"
+    assert sanitize_filename("../../etc/passwd") == "passwd"
+    assert sanitize_filename("a/b/c.txt") == "c.txt"
+    assert sanitize_filename("plain.txt") == "plain.txt"
+    assert sanitize_filename("") == "file"

@@ -18,7 +18,7 @@ class IStorageService(ABC):
 
     A `uri` returned by `save()` is an opaque identifier scoped to whichever
     backend produced it (e.g. `file://...` for `LocalFsStorage`, `s3://...`
-    for a future `S3Storage`) — callers must treat it as an opaque token and
+    for `S3Storage`) — callers must treat it as an opaque token and
     pass it back unchanged to `read`/`delete`/`get_presigned_url`, never parse
     or construct one themselves.
     """

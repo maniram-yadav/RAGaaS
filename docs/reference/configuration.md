@@ -25,7 +25,7 @@ template files in sync in one pass.
 | `db` | `active` | Which `IDatabase`/repository backend is active | `postgres` (`postgres` \| `mongo`) |
 | `storage` | `active` | Which `IStorageService` backend is active | `local` (`local` \| `s3` \| `gcs` \| `azure`) |
 | `storage` | `local.base_path` | Local filesystem storage root | `./var/storage` |
-| `storage` | `s3.bucket`, `s3.region` | S3 target (STORY-046) | empty |
+| `storage` | `s3.bucket`, `s3.region` | S3 target (STORY-046). The bucket must exist; the region must be the bucket's. Both are required when `storage.active` is `s3` | empty |
 | `storage` | `gcs.bucket` | GCS target (STORY-047) | empty |
 | `storage` | `azure.container` | Azure Blob target (STORY-047) | empty |
 | `llm` | `active` | Which `ILLMProvider` is active | `openai` (`openai` \| `anthropic` \| `azure_openai` \| `ollama`) |
@@ -73,7 +73,10 @@ Credentials/secrets are **never** stored here, even for an "active" provider —
 | `JWT_ALGORITHM` | python-jose signing algorithm (STORY-006), paired with `APP_SECRET_KEY` |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES`, `JWT_REFRESH_TOKEN_EXPIRE_DAYS` | Token lifetimes |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY`/`_ENDPOINT`, `OLLAMA_BASE_URL` | LLM/embedding provider credentials |
-| `LOCAL_STORAGE_BASE_PATH`, `AWS_*`, `GCS_BUCKET`, `GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_STORAGE_*` | Storage provider credentials/targets |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 credentials (STORY-046). If both are empty, boto3 looks for credentials itself, e.g. an IAM role |
+| `AWS_SESSION_TOKEN` | Only needed with temporary S3 credentials (STORY-046). Default empty |
+| `AWS_S3_BUCKET`, `AWS_REGION` | `ConfigService` fallback for `storage.s3.bucket`/`storage.s3.region` |
+| `LOCAL_STORAGE_BASE_PATH`, `GCS_BUCKET`, `GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_STORAGE_*` | Storage provider credentials/targets |
 | `STRIPE_*`, `RAZORPAY_*`, `PAYPAL_*` | Payment provider credentials |
 | `OPENAI_MODERATION_API_KEY` | Moderation provider credential. Required for chat: without it every message gets a 503 (STORY-044) |
 | `NEXT_PUBLIC_API_BASE_URL` | Frontend → backend API base URL |

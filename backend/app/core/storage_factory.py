@@ -60,6 +60,7 @@ def register_storage_service(
 #: here (+ the new module itself) — never a change to `StorageFactory`.
 _STORAGE_SERVICE_MODULES: tuple[str, ...] = (
     "app.infrastructure.storage.local",
+    "app.infrastructure.storage.s3",
 )
 
 

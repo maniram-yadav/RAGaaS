@@ -3,13 +3,13 @@
 ## Overview
 
 Establishes the file-storage abstraction used by every feature that persists raw file bytes (document
-uploads first, STORY-010), with a local-disk implementation as the first (and so far only) concrete
-backend. Implements plan §4.9/§5's Dependency Inversion/Open-Closed decisions for storage exactly as
+uploads first, STORY-010), with two backends: the local disk and Amazon S3. Implements plan
+§4.9/§4.10/§5's Dependency Inversion/Open-Closed decisions for storage exactly as
 `RepositoryFactory` (STORY-004) did for the DB layer: business logic and API routers depend only on
 `app.domain.storage.service.IStorageService`, never on a concrete `LocalFsStorage`/`S3Storage`/...
 class, and the active backend is resolved at runtime through a registry-based `StorageFactory` reading
-`system_config.storage.active` via `ConfigService` (STORY-003). This is the template STORY-046
-(`S3Storage`) and STORY-047 (`GcsStorage`, `AzureBlobStorage`) extend purely additively.
+`system_config.storage.active` via `ConfigService` (STORY-003). STORY-046 added
+`S3Storage` this way; STORY-047 will add `GcsStorage` and `AzureBlobStorage`.
 
 ## Interfaces / contracts
 
@@ -26,14 +26,15 @@ class, and the active backend is resolved at runtime through a registry-based `S
   (created lazily if missing) and returns its absolute path as a `file://` URI
   (`pathlib.Path.as_uri()`, RFC 8089 — portable across Windows and POSIX; round-tripped back to a `Path`
   via `urllib.request.url2pathname`). The incoming `filename` is sanitized (directory components
-  stripped) so a crafted value like `"../../etc/passwd"` can't escape `base_path`. File I/O runs off the
+  stripped, by `sanitize_filename` in `filenames.py`, which `S3Storage` shares) so a crafted value
+  like `"../../etc/passwd"` can't escape `base_path`. File I/O runs off the
   event loop via `asyncio.to_thread`. Self-registers as the `"local"` backend builder on import.
   - **Documented `get_presigned_url()` behavior**: local storage has no HTTP layer in front of it, so
     there is no real time-limited "presigned URL" concept. After confirming the object exists, this
     implementation returns the same `file://` URI unchanged (a served-path stub) — callers running
-    against local storage should not expect a browser-fetchable HTTP(S) URL from this method. STORY-046
-    (`S3Storage`) and STORY-047 (`GcsStorage`/`AzureBlobStorage`) implement genuine expiring presigned
-    URLs.
+    against local storage should not expect a browser-fetchable HTTP(S) URL from this method. `S3Storage`
+    returns real expiring ones.
+- `app.infrastructure.storage.s3.S3Storage` — files as objects in an S3 bucket; see below.
 - `app.core.storage_factory.StorageFactory` — resolves `system_config.storage.active` via
   `ConfigService` and dispatches to the registered builder for that backend name, passing it the whole
   resolved `storage` section (unlike `RepositoryFactory`'s zero-arg builders: a storage backend's target
@@ -41,21 +42,45 @@ class, and the active backend is resolved at runtime through a registry-based `S
   connection info, so each builder picks its own sub-section out of what it's given).
   `get_storage_factory()` is the cached process-wide singleton accessor.
 - `app.core.storage_factory.register_storage_service(backend: str)` / `STORAGE_SERVICE_REGISTRY` — the
-  registry decorator + dict. Adding a new storage backend (e.g. S3, STORY-046) is exactly: (1) a new
-  module that implements `IStorageService` and calls `register_storage_service("s3")` on itself, and
+  registry decorator + dict. Adding a new storage backend is exactly: (1) a new module
+  that implements `IStorageService` and calls `register_storage_service("<name>")` on itself, and
   (2) one new string in `StorageFactory`'s `_STORAGE_SERVICE_MODULES` tuple.
   `StorageFactory.get_storage_service()`'s resolution logic itself never changes (Open/Closed).
 
-## Config knobs
+### `S3Storage`
 
-No new config keys were introduced by this story — `storage.active` and `storage.local.base_path` were
-already anticipated in `config/system_config.example.json` and `.env.example` by STORY-003:
+- `save()` stores one object named `<uuid4hex>_<filename>` and returns `s3://<bucket>/<key>`. The key is not
+  percent-encoded. Only the last 200 bytes of a longer filename are kept, including the extension.
+- The other methods use the bucket named by the uri, so files stay reachable after `storage.s3.bucket` changes, as long
+  as the new region and credentials also work for the old bucket.
+- A missing object or bucket raises `StorageObjectNotFoundError`. Other errors, such as denied access, stay botocore
+  errors, so that deleting a document can't lose track of a file that still exists. S3 reports a missing object
+  as denied access to credentials without `s3:ListBucket`.
+- `get_presigned_url()` checks that the object exists, then signs a URL for the region's own endpoint. S3 accepts at most
+  7 days (604800 seconds), and a URL signed with temporary credentials stops working when they expire.
+- boto3 is synchronous, so every call runs in a worker thread, including creating the client. `get_s3_client(region)`
+  caches one client per region for the process.
+
+Before setting `storage.active` to `s3`, create the bucket (the app doesn't) and allow `s3:PutObject`, `s3:GetObject`,
+`s3:DeleteObject` and `s3:ListBucket`. Limits:
+
+- Switching doesn't move files. A document stored by the other backend can't be read or deleted while `s3` is active.
+- If the bucket has versioning, deleting a document leaves the old version of its file there. Use a lifecycle rule to
+  remove those.
+- S3-compatible servers are not a supported setting. The tests reach theirs through boto3's own
+  `AWS_ENDPOINT_URL_S3`, which works here only with an IP address, because bucket names otherwise become part of the host.
+
+## Config knobs
 
 - `system_config.storage.active` (default `"local"` via `STORAGE_ACTIVE` in `.env.example`) — resolved
   through `ConfigService.get("storage")` and read by `StorageFactory.get_storage_service()` to pick the
   registered backend.
 - `system_config.storage.local.base_path` (default `./var/storage` via `LOCAL_STORAGE_BASE_PATH` in
   `.env.example`) — read by the `"local"` registry builder to construct `LocalFsStorage`.
+- `system_config.storage.s3.bucket`, `system_config.storage.s3.region` (fallbacks `AWS_S3_BUCKET`, `AWS_REGION`) — both
+  are required when `s3` is active.
+- `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` for temporary credentials — env only. Leave them
+  empty to let boto3 find credentials itself, such as an IAM role.
 
 See [docs/reference/configuration.md](../reference/configuration.md) for the full precedence rule.
 
@@ -74,13 +99,22 @@ See [docs/reference/configuration.md](../reference/configuration.md) for the ful
   `LocalFsStorage` resolved with the configured `base_path`, and a clean `ValueError` for an
   unregistered backend. Uses a fake `IStorageService`/`ConfigService`, no real filesystem/DB dependency
   beyond `tmp_path`.
+- `backend/tests/contract/test_storage_service.py` — the contract of `IStorageService`, run against `LocalFsStorage` and
+  `S3Storage`. To add a backend, add a mixin to `storage_backends.py` and a subclass of the contract.
+- `backend/tests/integration/storage/test_s3.py` — what is specific to S3: downloading through a presigned URL, changing
+  the bucket, resolution through `StorageFactory`, and not blocking the event loop.
+- `backend/tests/unit/infrastructure/storage/test_s3.py` — keys, uris, configuration, credentials and denied access.
+
+The S3 tests use a local moto server over HTTP. It needs no Docker, and the credentials are fake. Moto doesn't check
+signatures or expiry, so the tests check the signing parameters of the URL instead.
 
 Run with (from `backend/`):
 
 ```
-pytest tests/unit -q   # no external dependencies
+pytest tests/unit tests/integration/storage tests/contract/test_storage_service.py -q   # no Docker needed
 ```
 
 ## Story references
 
 - STORY-005 — `IStorageService`/`LocalFsStorage`/`StorageFactory` foundational implementation.
+- STORY-046 — `S3Storage` and the storage contract tests.
