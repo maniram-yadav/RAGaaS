@@ -76,8 +76,8 @@ and files don't follow `db.active`, so those of the other backend's documents st
 
 None added.
 
-- `system_config.db.active` (`postgres` | `mongo`), with `DB_ACTIVE` as the fallback. Other processes notice a change
-  after `CONFIG_CACHE_TTL_SECONDS`.
+- `system_config.db.active` (`postgres` | `mongo`), with `DB_ACTIVE` as the fallback. See
+  [Config service](config-service.md#runtime-switching) for when a change applies.
 - `MONGO_URI`, `MONGO_DB` — the server and database that also hold `system_config`.
 
 See [docs/reference/configuration.md](../reference/configuration.md) for the full precedence rule.

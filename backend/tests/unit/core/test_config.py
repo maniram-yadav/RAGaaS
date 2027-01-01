@@ -11,11 +11,22 @@ is a narrow `Protocol` specifically so this is possible without a real Mongo).
 
 from __future__ import annotations
 
+import asyncio
+import threading
+import time
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
+import motor.motor_asyncio
 import pytest
 
-from app.core.config import ConfigChangeEvent, ConfigService
+from app.core.config import (
+    ConfigChangeEvent,
+    ConfigService,
+    _create_config_service,
+    get_config_service,
+)
 from app.core.settings import Settings
 
 
@@ -277,3 +288,76 @@ async def test_multiple_listeners_all_notified() -> None:
 
     assert len(calls_a) == 1
     assert len(calls_b) == 1
+
+
+# --- Concurrency (STORY-049) ---------------------------------------------------
+
+
+class SlowCollection(FakeSystemConfigCollection):
+    """Lets a test hold back the reply to a read that has already seen the document."""
+
+    def __init__(self, document: dict[str, Any]) -> None:
+        super().__init__(document)
+        self.has_read = asyncio.Event()
+        self.may_reply = asyncio.Event()
+
+    async def find_one(self, filter_: dict[str, Any]) -> dict[str, Any] | None:
+        found = await super().find_one(filter_)
+        self.has_read.set()
+        await self.may_reply.wait()
+        return found
+
+
+async def _change_by_set(service: ConfigService, _collection: SlowCollection) -> None:
+    await service.set("db", {"active": "mongo"})
+
+
+async def _change_by_invalidate(service: ConfigService, collection: SlowCollection) -> None:
+    collection.document = {"db": {"active": "mongo"}}
+    service.invalidate()
+
+
+@pytest.mark.parametrize("change", [_change_by_set, _change_by_invalidate])
+async def test_a_read_overtaken_by_a_change_does_not_bring_the_old_value_back(
+    change: Callable[..., Any],
+) -> None:
+    collection = SlowCollection({"db": {"active": "postgres"}})
+    service = ConfigService(collection=collection, settings=_settings())
+
+    overtaken = asyncio.create_task(service.get("db"))
+    await collection.has_read.wait()
+    await change(service, collection)
+    collection.may_reply.set()
+    await overtaken
+
+    assert await service.get("db") == {"active": "mongo"}
+
+
+def test_concurrent_first_requests_share_one_config_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """FastAPI calls `get_config_service` in worker threads. With a second instance, a
+    `set()` on one would reach the factories holding the other only after the TTL."""
+
+    class SlowClient:
+        def __init__(self, _uri: str) -> None:
+            time.sleep(0.05)
+
+        def __getitem__(self, _name: str) -> dict[str, None]:
+            return {"system_config": None}
+
+    monkeypatch.setattr(motor.motor_asyncio, "AsyncIOMotorClient", SlowClient)
+    _create_config_service.cache_clear()
+    threads = 8
+    barrier = threading.Barrier(threads)
+
+    def first_request(_number: int) -> ConfigService:
+        barrier.wait()
+        return get_config_service()
+
+    try:
+        with ThreadPoolExecutor(threads) as pool:
+            services = list(pool.map(first_request, range(threads)))
+        assert len({id(service) for service in services}) == 1
+    finally:
+        _create_config_service.cache_clear()

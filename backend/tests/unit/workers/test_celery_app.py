@@ -90,3 +90,24 @@ def test_dead_letter_task_on_failure_does_not_raise_when_redis_unavailable() -> 
         task.name = "test.some_task"
         # Should not raise.
         task.on_failure(RuntimeError("boom"), "task-id-456", (), {}, None)
+
+
+def test_every_attempt_of_a_task_starts_without_cached_config() -> None:
+    """STORY-049: a cached value could be older than the one the API used when queueing it."""
+    config_service = MagicMock()
+    invalidated_before: list[int] = []
+
+    app = build_celery_app()
+
+    @app.task(bind=True, base=DeadLetterTask, max_retries=1)
+    def _flaky(self: DeadLetterTask) -> str:
+        invalidated_before.append(config_service.invalidate.call_count)
+        if self.request.retries == 0:
+            raise self.retry(countdown=0)
+        return "done"
+
+    with patch("app.workers.celery_app.get_config_service", return_value=config_service):
+        assert _flaky.apply().get() == "done"
+
+    assert invalidated_before == [1, 2]
+    config_service.invalidate.assert_called_with()

@@ -20,6 +20,7 @@ by reading env vars or `system_config` directly (Dependency Inversion).
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -181,6 +182,8 @@ class ConfigService:
         self._clock = clock
         self._filter = document_filter or dict(DEFAULT_SYSTEM_CONFIG_FILTER)
         self._cache: dict[str, tuple[dict[str, Any], float]] = {}
+        #: Counts the changes, so that a read can tell whether one overtook it.
+        self._changes = 0
         self._listeners: list[ConfigChangeListener] = []
 
     @property
@@ -246,11 +249,15 @@ class ConfigService:
         if cached is not None:
             return cached
 
+        changes = self._changes
         resolved = await self._read_mongo_section(section)
         if not resolved:
             resolved = self.default_section(section)
 
-        self._store_cache(section, resolved)
+        # After a `set()` or `invalidate()` during the read, this may be the old
+        # value: good enough for this caller, but not for the whole TTL.
+        if changes == self._changes:
+            self._store_cache(section, resolved)
         return resolved
 
     async def set(self, section: str, values: dict[str, Any]) -> None:
@@ -266,6 +273,7 @@ class ConfigService:
         await self._collection.update_one(
             self._filter, {"$set": {section: values}}, upsert=True
         )
+        self._changes += 1
         self._store_cache(section, values)
         self._notify(section, values)
 
@@ -275,15 +283,30 @@ class ConfigService:
         Args:
             section: Invalidate only this section; `None` clears the whole cache.
         """
+        self._changes += 1
         if section is None:
             self._cache.clear()
         else:
             self._cache.pop(section, None)
 
 
-@lru_cache
+_singleton_lock = threading.Lock()
+
+
 def get_config_service() -> ConfigService:
-    """Return the process-wide `ConfigService` singleton, wired from `Settings`.
+    """Return the process-wide `ConfigService` singleton.
+
+    FastAPI calls this in worker threads, and `lru_cache` alone lets concurrent
+    first calls each create an instance. The factories could then hold another
+    one than the one whose `set()` is called, and miss the change until the TTL.
+    """
+    with _singleton_lock:
+        return _create_config_service()
+
+
+@lru_cache
+def _create_config_service() -> ConfigService:
+    """Wire the singleton from `Settings`. Tests call `cache_clear()` on this.
 
     Lazily imports Motor so this module has no hard dependency on a Mongo
     driver being importable in contexts that only need the pure-Python

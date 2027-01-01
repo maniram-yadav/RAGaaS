@@ -83,8 +83,13 @@ class StorageFactory:
         Raises:
             ValueError: if no storage service is registered for the active backend.
         """
-        storage_section = await self._config_service.get("storage")
-        active = storage_section.get("active", "local")
+        # A Mongo section replaces the defaults wholesale, so one that only changes
+        # a bucket needs the active backend filled back in.
+        storage_section = {
+            **self._config_service.default_section("storage"),
+            **await self._config_service.get("storage"),
+        }
+        active = storage_section["active"]
         try:
             builder = STORAGE_SERVICE_REGISTRY[active]
         except KeyError as exc:

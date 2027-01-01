@@ -33,7 +33,10 @@ background jobs (Celery + dead-letter queue) for ingestion resilience"):
   `WORKER_DEAD_LETTER_REDIS_KEY` Redis list instead of the failure being
   silently dropped, so a later story (or an operator) can inspect/replay it.
 
-Bootstrap config only — this module reads `Settings` directly, not
+Every run of a `DeadLetterTask` starts by dropping the cached `system_config`
+(STORY-049), so it uses the same backends as the API process that queued it.
+
+Bootstrap config only — this module takes its own settings from `Settings`, not
 `ConfigService`: these values are needed synchronously, at import time. Task
 *bodies* that need async collaborators (`ConfigService`, repositories, ...)
 go through `app.workers.async_bridge.run_async`.
@@ -48,6 +51,7 @@ from typing import Any
 import redis
 from celery import Celery, Task
 
+from app.core.config import get_config_service
 from app.core.settings import get_settings
 
 logger = logging.getLogger(__name__)
@@ -115,6 +119,17 @@ class DeadLetterTask(Task):
     specific task's arguments, only how to record that *some* task failed
     terminally.
     """
+
+    def before_start(self, task_id: str, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+        """Make this run, which may be a retry, read `system_config` afresh.
+
+        The API process that changed a setting uses it at once. With a value
+        cached here, a document uploaded right after the change would be looked
+        for in the old storage or database, and the retries end before the cache
+        does. A task is rare and slow enough for the extra reads not to matter.
+        """
+        super().before_start(task_id, args, kwargs)
+        get_config_service().invalidate()
 
     def on_failure(
         self,

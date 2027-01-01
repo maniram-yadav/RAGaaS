@@ -27,7 +27,8 @@ wiring, the conventions, and a trivial `ragaas.ping` task proving the wiring wor
   on each individual retry) pushes a JSON record (`task_id`, `task_name`, `args`, `kwargs`, `error`) onto
   the `WORKER_DEAD_LETTER_REDIS_KEY` Redis list via `RPUSH`, so a later story/operator can inspect or
   replay it. If the Redis push itself fails (e.g. Redis briefly down), the exception is logged and
-  swallowed rather than masking the task's original failure.
+  swallowed rather than masking the task's original failure. Its `before_start` hook drops the cached `system_config` before
+  every attempt (STORY-049; see [Config service](config-service.md#runtime-switching)).
 - `ping` task (`name="ragaas.ping"`) — trivial task returning `"pong"`, declared with
   `base=DeadLetterTask, **RETRY_KWARGS` like any future real task, proving the full wiring works.
 
@@ -92,3 +93,4 @@ are clean on `app/workers/`.
 - STORY-014 — Background worker infrastructure (Celery + Redis)
 - STORY-015 — added `TASK_MODULES` (task modules a worker imports at startup) and `run_async`; see
   [chunking-pipeline.md](chunking-pipeline.md)
+- STORY-049 — `DeadLetterTask.before_start`
