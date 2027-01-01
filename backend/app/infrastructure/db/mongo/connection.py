@@ -24,6 +24,7 @@ CONVERSATIONS = "conversations"
 MESSAGES = "messages"
 COLUMN_PROFILES = "tabular_column_profiles"
 TABULAR_ROWS = "tabular_rows"
+ADMIN_AUDIT_LOGS = "admin_audit_logs"
 
 #: MongoDB has no migrations here: collections appear with the first write, and
 #: creating an index that already exists does nothing.
@@ -40,6 +41,7 @@ _INDEXES: dict[str, list[IndexModel]] = {
     TABULAR_ROWS: [
         IndexModel([("document_id", ASCENDING), ("run", ASCENDING), ("row_index", ASCENDING)])
     ],
+    ADMIN_AUDIT_LOGS: [IndexModel([("created_at", ASCENDING)])],
 }
 
 

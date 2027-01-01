@@ -70,6 +70,7 @@ Limits:
   uploaded through one that still has the old value. Let the queue drain and avoid uploads while switching.
 - After `db.active` changes, everybody needs an account in the new database, administrators included.
 - `set()` doesn't check the values. An unknown backend, or one without its bucket, makes every request that needs it fail.
+  The [admin config API](admin-config.md) does check them, so change the config through it.
 - `config_cache_ttl_seconds` itself is read only from the environment, at startup.
 
 ## Config knobs

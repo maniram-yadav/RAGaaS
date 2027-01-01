@@ -82,8 +82,7 @@ def require_role(
 
     Returns a dependency that resolves the current user (reusing
     `get_current_user`) and additionally requires their role to be one of
-    `roles`. Not yet wired into any router — later stories (e.g. STORY-050's
-    admin config API) consume it directly.
+    `roles`, or raises a 403.
     """
 
     async def _dependency(current_user: User = Depends(get_current_user)) -> User:

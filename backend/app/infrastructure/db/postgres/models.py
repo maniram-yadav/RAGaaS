@@ -5,7 +5,8 @@
 `app.domain.ingestion.entities.Document` (STORY-009). `ConversationModel` and
 `MessageModel` map `app.domain.chat.entities` (STORY-022), and
 `TabularColumnProfileModel` maps `app.domain.processing.column_profile`
-(STORY-027). `TabularRowModel` holds the rows of `ITabularStore` (STORY-029). All intentionally live
+(STORY-027). `TabularRowModel` holds the rows of `ITabularStore` (STORY-029), and
+`AdminAuditLogModel` maps `app.domain.admin.entities` (STORY-050). All intentionally live
 here (infra), not in `app/domain/**` — the domain layer stays framework-free
 (Dependency Inversion). Conversion between an ORM row and its domain entity
 happens in the matching `Postgres*Repository`.
@@ -199,4 +200,24 @@ class TabularRowModel(Base):
             unique=True,
             postgresql_nulls_not_distinct=True,
         ),
+    )
+
+
+class AdminAuditLogModel(Base):
+    """`admin_audit_logs` table — what administrators changed, and when (plan §11)."""
+
+    __tablename__ = "admin_audit_logs"
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    action: Mapped[str] = mapped_column(String(64), nullable=False)
+    target: Mapped[str] = mapped_column(String(255), nullable=False)
+    # Not a foreign key: an entry outlives the account, and after a switch of the
+    # database the account is in the other one.
+    actor_id: Mapped[uuid.UUID] = mapped_column(PG_UUID(as_uuid=True), nullable=False)
+    actor_email: Mapped[str] = mapped_column(String(320), nullable=False)
+    changes: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), index=True, nullable=False
     )

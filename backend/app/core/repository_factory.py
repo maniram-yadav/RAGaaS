@@ -19,6 +19,7 @@ from functools import lru_cache
 from importlib import import_module
 
 from app.core.config import ConfigService, get_config_service
+from app.domain.admin.repository import IAdminAuditLogRepository
 from app.domain.chat.repository import IConversationRepository
 from app.domain.ingestion.repository import IDocumentRepository
 from app.domain.processing.column_profile import ITabularProfileRepository
@@ -167,6 +168,31 @@ _TABULAR_STORE_MODULES: tuple[str, ...] = (
 )
 
 
+AdminAuditLogRepositoryBuilder = Callable[[], IAdminAuditLogRepository]
+
+#: backend name (matches `system_config.db.active`) -> zero-arg builder.
+ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY: dict[str, AdminAuditLogRepositoryBuilder] = {}
+
+
+def register_admin_audit_log_repository(
+    backend: str,
+) -> Callable[[AdminAuditLogRepositoryBuilder], AdminAuditLogRepositoryBuilder]:
+    """Decorator registering a builder as the `IAdminAuditLogRepository` factory for `backend`."""
+
+    def _decorator(builder: AdminAuditLogRepositoryBuilder) -> AdminAuditLogRepositoryBuilder:
+        ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY[backend] = builder
+        return builder
+
+    return _decorator
+
+
+#: Modules that self-register an `IAdminAuditLogRepository` builder when imported.
+_ADMIN_AUDIT_LOG_REPOSITORY_MODULES: tuple[str, ...] = (
+    "app.infrastructure.db.postgres.admin_audit_log_repository",
+    "app.infrastructure.db.mongo.admin_audit_log_repository",
+)
+
+
 def _ensure_registered() -> None:
     for module_name in _USER_REPOSITORY_MODULES:
         import_module(module_name)
@@ -178,6 +204,21 @@ def _ensure_registered() -> None:
         import_module(module_name)
     for module_name in _TABULAR_STORE_MODULES:
         import_module(module_name)
+    for module_name in _ADMIN_AUDIT_LOG_REPOSITORY_MODULES:
+        import_module(module_name)
+
+
+def available_backends() -> set[str]:
+    """The valid values of `system_config.db.active`: backends that have every repository."""
+    _ensure_registered()
+    return (
+        USER_REPOSITORY_REGISTRY.keys()
+        & DOCUMENT_REPOSITORY_REGISTRY.keys()
+        & CONVERSATION_REPOSITORY_REGISTRY.keys()
+        & TABULAR_PROFILE_REPOSITORY_REGISTRY.keys()
+        & TABULAR_STORE_REGISTRY.keys()
+        & ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY.keys()
+    )
 
 
 class RepositoryFactory:
@@ -273,6 +314,27 @@ class RepositoryFactory:
             known = sorted(TABULAR_STORE_REGISTRY)
             raise ValueError(
                 f"No tabular store registered for db backend {active!r}. "
+                f"Known backends: {known}"
+            ) from exc
+        return builder()
+
+    async def get_admin_audit_log_repository(
+        self, backend: str | None = None
+    ) -> IAdminAuditLogRepository:
+        """Return the `IAdminAuditLogRepository` of `backend`, by default the active one.
+
+        Raises:
+            ValueError: if no repository is registered for the backend.
+        """
+        if backend is None:
+            db_section = await self._config_service.get("db")
+            backend = db_section.get("active", "postgres")
+        try:
+            builder = ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY[backend]
+        except KeyError as exc:
+            known = sorted(ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY)
+            raise ValueError(
+                f"No admin audit log repository registered for db backend {backend!r}. "
                 f"Known backends: {known}"
             ) from exc
         return builder()

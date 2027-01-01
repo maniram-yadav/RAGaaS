@@ -44,8 +44,8 @@ one, so this is the one deliberate scope addition beyond the plan's four routes.
   "Authorize" flow); `get_auth_service` (builds `AuthService` from `RepositoryFactory` +
   `get_token_blacklist()`); `get_current_user` (the story's headline FastAPI dependency — resolves the
   bearer token to a `User` or raises `401`); `require_role(*roles)` — an RBAC dependency *factory*
-  (`Depends(require_role(Role.ADMIN, Role.OWNER))` → `403` if the caller's role doesn't match). Not
-  consumed by any router yet; STORY-050's admin config API is the first expected consumer.
+  (`Depends(require_role(Role.ADMIN, Role.OWNER))` → `403` if the caller's role doesn't match).
+  Used by the [admin config API](admin-config.md).
 - `app.api.auth` router — `POST /api/auth/signup` (`201`, rejects duplicate email with `409`),
   `POST /api/auth/login` (accepts `OAuth2PasswordRequestForm` — email passed as `username` — so Swagger
   UI's "Authorize" button works against this endpoint out of the box; `401` on bad credentials),
@@ -126,5 +126,5 @@ clean.
 ## Story references
 
 - STORY-006 — signup/login/JWT auth module (this doc). Depends on STORY-004
-  (`IUserRepository`/`PostgresUserRepository`/`RepositoryFactory`, already `done`). `require_role` is not
-  yet consumed by any router — STORY-050 (admin config API) is the first expected consumer.
+  (`IUserRepository`/`PostgresUserRepository`/`RepositoryFactory`, already `done`). `require_role` is
+  used since STORY-050 ([admin config API](admin-config.md)).

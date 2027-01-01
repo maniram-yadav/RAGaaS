@@ -18,11 +18,13 @@ import pytest
 # `_restore_registry`/`_restore_document_registry` autouse fixtures below take
 # their baseline snapshot), so every test in this module starts from the same
 # real registered state.
+import app.infrastructure.db.mongo.admin_audit_log_repository  # noqa: E402,F401
 import app.infrastructure.db.mongo.conversation_repository  # noqa: E402,F401
 import app.infrastructure.db.mongo.document_repository  # noqa: E402,F401
 import app.infrastructure.db.mongo.tabular_profile_repository  # noqa: E402,F401
 import app.infrastructure.db.mongo.tabular_store  # noqa: E402,F401
 import app.infrastructure.db.mongo.user_repository  # noqa: E402,F401
+import app.infrastructure.db.postgres.admin_audit_log_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.conversation_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.document_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.tabular_profile_repository  # noqa: E402,F401
@@ -30,12 +32,15 @@ import app.infrastructure.db.postgres.tabular_store  # noqa: E402,F401
 import app.infrastructure.db.postgres.user_repository  # noqa: E402,F401
 from app.core.config import ConfigService
 from app.core.repository_factory import (
+    ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY,
     CONVERSATION_REPOSITORY_REGISTRY,
     DOCUMENT_REPOSITORY_REGISTRY,
     TABULAR_PROFILE_REPOSITORY_REGISTRY,
     TABULAR_STORE_REGISTRY,
     USER_REPOSITORY_REGISTRY,
     RepositoryFactory,
+    available_backends,
+    register_admin_audit_log_repository,
     register_conversation_repository,
     register_document_repository,
     register_tabular_profile_repository,
@@ -103,6 +108,14 @@ def _restore_tabular_store_registry() -> Iterator[None]:
     yield
     TABULAR_STORE_REGISTRY.clear()
     TABULAR_STORE_REGISTRY.update(original)
+
+
+@pytest.fixture(autouse=True)
+def _restore_admin_audit_log_registry() -> Iterator[None]:
+    original = dict(ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY)
+    yield
+    ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY.clear()
+    ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY.update(original)
 
 
 def test_postgres_is_registered_by_default() -> None:
@@ -255,5 +268,25 @@ def test_every_family_has_the_same_backends() -> None:
         CONVERSATION_REPOSITORY_REGISTRY,
         TABULAR_PROFILE_REPOSITORY_REGISTRY,
         TABULAR_STORE_REGISTRY,
+        ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY,
     ):
         assert {"postgres", "mongo"} <= set(registry)
+
+
+async def test_get_admin_audit_log_repository_dispatches_by_backend() -> None:
+    active, other = object(), object()
+    register_admin_audit_log_repository("fake")(lambda: active)  # type: ignore[arg-type,return-value]
+    register_admin_audit_log_repository("other")(lambda: other)  # type: ignore[arg-type,return-value]
+
+    factory = RepositoryFactory(config_service=_FakeConfigService(active="fake"))
+
+    assert await factory.get_admin_audit_log_repository() is active
+    assert await factory.get_admin_audit_log_repository("other") is other
+    with pytest.raises(ValueError, match="does-not-exist"):
+        await factory.get_admin_audit_log_repository("does-not-exist")
+
+
+def test_a_backend_without_every_repository_is_not_available() -> None:
+    register_user_repository("half")(_FakeUserRepository)  # type: ignore[arg-type]
+
+    assert available_backends() == {"postgres", "mongo"}

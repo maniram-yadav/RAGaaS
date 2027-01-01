@@ -18,6 +18,7 @@ No interface was added or changed. In `app.infrastructure.db.mongo`, each regist
 | `MongoConversationRepository` | `IConversationRepository` | [conversation-repository.md](conversation-repository.md) |
 | `MongoTabularProfileRepository` | `ITabularProfileRepository` | [tabular-column-profiling.md](tabular-column-profiling.md) |
 | `MongoTabularStore` | `ITabularStore` | [tabular-store.md](tabular-store.md) |
+| `MongoAdminAuditLogRepository` | `IAdminAuditLogRepository` | [admin-config.md](admin-config.md) |
 
 They share `MongoConnection` (`connection.py`; `get_mongo_connection()` is the process-wide one), which creates the
 indexes before the first use. There are no migrations. MongoDB 5 or later is needed; `docker-compose.yml` has 7.
@@ -94,9 +95,10 @@ From `backend/`; all but the unit tests need Docker:
 - `pytest tests/unit/infrastructure/db/mongo tests/unit/core/test_repository_factory.py -q` — conversion of values, and
   registration.
 
-To add a backend: implement the five interfaces, list the modules in `repository_factory.py`, and add a `Backend`
+To add a backend: implement the six interfaces, list the modules in `repository_factory.py`, and add a `Backend`
 subclass with its mixin to `tests/contract/backends.py` and a subclass per contract.
 
 ## Story references
 
-- STORY-045 — everything above.
+- STORY-045 — everything above, except:
+- STORY-050 — `MongoAdminAuditLogRepository`.

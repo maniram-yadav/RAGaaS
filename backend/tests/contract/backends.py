@@ -17,6 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.domain.admin import AdminAction, AdminAuditLog, IAdminAuditLogRepository
 from app.domain.chat.repository import IConversationRepository
 from app.domain.ingestion import Document
 from app.domain.ingestion.repository import IDocumentRepository
@@ -24,14 +25,20 @@ from app.domain.processing import ITabularProfileRepository, ITabularStore
 from app.domain.users.entities import User
 from app.domain.users.repository import IUserRepository
 from app.infrastructure.db.mongo import connection as mongo
+from app.infrastructure.db.mongo.admin_audit_log_repository import MongoAdminAuditLogRepository
 from app.infrastructure.db.mongo.conversation_repository import MongoConversationRepository
 from app.infrastructure.db.mongo.document_repository import MongoDocumentRepository
+from app.infrastructure.db.mongo.json_text import from_json_text
 from app.infrastructure.db.mongo.tabular_profile_repository import MongoTabularProfileRepository
 from app.infrastructure.db.mongo.tabular_store import MongoTabularStore
 from app.infrastructure.db.mongo.user_repository import MongoUserRepository
+from app.infrastructure.db.postgres.admin_audit_log_repository import (
+    PostgresAdminAuditLogRepository,
+)
 from app.infrastructure.db.postgres.conversation_repository import PostgresConversationRepository
 from app.infrastructure.db.postgres.document_repository import PostgresDocumentRepository
 from app.infrastructure.db.postgres.models import (
+    AdminAuditLogModel,
     MessageModel,
     TabularColumnProfileModel,
     TabularRowModel,
@@ -59,6 +66,7 @@ class Backend(ABC):
     conversations: IConversationRepository
     profiles: ITabularProfileRepository
     rows: ITabularStore
+    audit_log: IAdminAuditLogRepository
     #: Raised for a second profile of a column. The interface doesn't name it.
     duplicate_column_error: type[Exception]
 
@@ -73,6 +81,10 @@ class Backend(ABC):
     @abstractmethod
     async def count_rows(self, document_id: UUID) -> int:
         """How many rows are stored for the document, over all of its tables."""
+
+    @abstractmethod
+    async def audit_entries(self) -> list[AdminAuditLog]:
+        """The stored audit log, oldest first. The application only writes it."""
 
     async def create_user(self) -> UUID:
         user = User(email=f"user-{uuid4()}@example.com", hashed_password="hashed", name="User")
@@ -110,6 +122,23 @@ class PostgresBackend(Backend):
     async def count_rows(self, document_id: UUID) -> int:
         return await self._count(TabularRowModel, TabularRowModel.document_id, document_id)
 
+    async def audit_entries(self) -> list[AdminAuditLog]:
+        model = AdminAuditLogModel
+        async with self.sessionmaker() as session:
+            rows = await session.scalars(select(model).order_by(model.created_at))
+            return [
+                AdminAuditLog(
+                    action=AdminAction(row.action),
+                    target=row.target,
+                    actor_id=row.actor_id,
+                    actor_email=row.actor_email,
+                    changes=row.changes,
+                    id=row.id,
+                    created_at=row.created_at,
+                )
+                for row in rows
+            ]
+
 
 @dataclass(slots=True)
 class MongoBackend(Backend):
@@ -127,6 +156,21 @@ class MongoBackend(Backend):
     async def count_rows(self, document_id: UUID) -> int:
         return await self._count(mongo.TABULAR_ROWS, "document_id", document_id)
 
+    async def audit_entries(self) -> list[AdminAuditLog]:
+        collection = await self.connection.collection(mongo.ADMIN_AUDIT_LOGS)
+        return [
+            AdminAuditLog(
+                action=AdminAction(record["action"]),
+                target=record["target"],
+                actor_id=record["actor_id"],
+                actor_email=record["actor_email"],
+                changes=from_json_text(record["changes"]),
+                id=record["_id"],
+                created_at=record["created_at"],
+            )
+            async for record in collection.find().sort("created_at")
+        ]
+
 
 def build_postgres_backend(sessionmaker: async_sessionmaker[AsyncSession]) -> PostgresBackend:
     return PostgresBackend(
@@ -135,6 +179,7 @@ def build_postgres_backend(sessionmaker: async_sessionmaker[AsyncSession]) -> Po
         conversations=PostgresConversationRepository(sessionmaker),
         profiles=PostgresTabularProfileRepository(sessionmaker),
         rows=PostgresTabularStore(sessionmaker),
+        audit_log=PostgresAdminAuditLogRepository(sessionmaker),
         duplicate_column_error=IntegrityError,
         sessionmaker=sessionmaker,
     )
@@ -147,6 +192,7 @@ def build_mongo_backend(connection: mongo.MongoConnection) -> MongoBackend:
         conversations=MongoConversationRepository(connection),
         profiles=MongoTabularProfileRepository(connection),
         rows=MongoTabularStore(connection),
+        audit_log=MongoAdminAuditLogRepository(connection),
         duplicate_column_error=ValueError,
         connection=connection,
     )
