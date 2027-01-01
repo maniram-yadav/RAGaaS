@@ -19,6 +19,7 @@ No interface was added or changed. In `app.infrastructure.db.mongo`, each regist
 | `MongoTabularProfileRepository` | `ITabularProfileRepository` | [tabular-column-profiling.md](tabular-column-profiling.md) |
 | `MongoTabularStore` | `ITabularStore` | [tabular-store.md](tabular-store.md) |
 | `MongoAdminAuditLogRepository` | `IAdminAuditLogRepository` | [admin-config.md](admin-config.md) |
+| `MongoPlanRepository` | `IPlanRepository` | [billing-plans.md](billing-plans.md) |
 
 They share `MongoConnection` (`connection.py`; `get_mongo_connection()` is the process-wide one), which creates the
 indexes before the first use. There are no migrations. MongoDB 5 or later is needed; `docker-compose.yml` has 7.
@@ -61,13 +62,14 @@ Limits:
 | Whole numbers in rows | any size | up to 34 digits; larger ones are refused with `ValueError` |
 | Floats from 1e16 in rows | returned as `int` | returned as `float` |
 
-Switching doesn't copy any data: users have to sign up again, and documents of the other backend aren't listed. Vectors
+Switching doesn't copy any data: users have to sign up again, plans have to be
+[seeded](billing-plans.md#seeding), and documents of the other backend aren't listed. Vectors
 and files don't follow `db.active`, so those of the other backend's documents stay where they are.
 
 ### Storage format
 
-- Free-form JSON (`schema_json`, `sample_values`, `sources_json`, `masked_entities_json`) is stored as JSON text, because
-  BSON has no whole numbers beyond 64 bits and gives keys like `$ref` a meaning.
+- Free-form JSON (`schema_json`, `sample_values`, `sources_json`, `masked_entities_json`, `quotas_json`) is stored as JSON
+  text, because BSON has no whole numbers beyond 64 bits and gives keys like `$ref` a meaning.
 - A row is `{document_id, run, row_index, data}`. Column names in `data` have the prefix `_`, for the same reason.
 - Floats in rows are stored as decimals, so that sums are exact as in Postgres (0.1 + 0.2 = 0.3).
 - On a developer machine, storing 900,000 rows of three columns took about 85 seconds, a filtered sum 2.5 seconds, and
@@ -95,10 +97,11 @@ From `backend/`; all but the unit tests need Docker:
 - `pytest tests/unit/infrastructure/db/mongo tests/unit/core/test_repository_factory.py -q` — conversion of values, and
   registration.
 
-To add a backend: implement the six interfaces, list the modules in `repository_factory.py`, and add a `Backend`
+To add a backend: implement the seven interfaces, list the modules in `repository_factory.py`, and add a `Backend`
 subclass with its mixin to `tests/contract/backends.py` and a subclass per contract.
 
 ## Story references
 
 - STORY-045 — everything above, except:
 - STORY-050 — `MongoAdminAuditLogRepository`.
+- STORY-052 — `MongoPlanRepository`.

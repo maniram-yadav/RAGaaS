@@ -80,7 +80,7 @@ Format: `- [ ] STORY-NNN — Title — depends: ... — owner: agent-name — no
 
 ## Phase 5 — Billing & Subscriptions
 
-- [ ] STORY-052 — Plan model + repository + GET /api/plans — depends: STORY-004, STORY-045 — owner: billing-engineer — note:
+- [x] STORY-052 — Plan model + repository + GET /api/plans — depends: STORY-004, STORY-045 — owner: billing-engineer — note: built `Plan`, `IPlanRepository` with Postgres (migration `0008`) and MongoDB implementations, public `GET /api/plans` (`app/api/plans.py`), and the repeatable command `python -m app.maintenance.seed_plans [--backend NAME]`, which stores the default plans without changing stored ones. No new config keys. Acceptance criterion verified through real requests over Postgres and MongoDB, seeded by the command, before and after switching `db.active`. Full suite 2337/2339 in a `python:3.11-slim` container (the known Windows CRLF failure, see STORY-015, and one MongoDB connection error that passed when rerun); ruff/mypy clean. Follow-ups: names, prices and quotas in `default_plans.py` are placeholders to decide before launch; every deployment must run the command, also for the new database before switching `db.active`, or the list is empty; `IPlanRepository` has no lookup by id yet (add with its first user, STORY-055/056); the frontend proxy doesn't forward `/plans` yet (STORY-058). Docs: `docs/features/billing-plans.md`.
 - [ ] STORY-053 — IPaymentProvider interface + StripeProvider — depends: STORY-006 — owner: billing-engineer — note:
 - [ ] STORY-054 — Subscription & Invoice models + repository — depends: STORY-045, STORY-052 — owner: billing-engineer — note:
 - [ ] STORY-055 — Checkout session + webhook endpoints (Stripe) — depends: STORY-053, STORY-054 — owner: billing-engineer — note:

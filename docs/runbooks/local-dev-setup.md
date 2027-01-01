@@ -55,12 +55,14 @@ top of them. See [docs/reference/configuration.md](../reference/configuration.md
 cd backend
 python -m venv .venv && .venv/Scripts/pip install -r requirements.txt -r requirements-dev.txt
 .venv/Scripts/alembic upgrade head
+.venv/Scripts/python -m app.maintenance.seed_plans
 .venv/Scripts/uvicorn app.main:app --reload
 ```
 
 `alembic upgrade head` applies the Postgres migrations (`app/infrastructure/db/postgres/migrations/`)
-against the `postgres` container from step 1. `uvicorn` then serves the API on `http://localhost:8000`;
-`GET /health` returns `200` once it's up.
+against the `postgres` container from step 1. `seed_plans` stores the default plans that `GET /api/plans` returns (see
+[billing-plans.md](../features/billing-plans.md#seeding)); running it again is safe.
+`uvicorn` then serves the API on `http://localhost:8000`; `GET /health` returns `200` once it's up.
 
 ## Troubleshooting
 

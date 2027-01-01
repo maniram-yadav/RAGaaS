@@ -20,6 +20,7 @@ from importlib import import_module
 
 from app.core.config import ConfigService, get_config_service
 from app.domain.admin.repository import IAdminAuditLogRepository
+from app.domain.billing.repository import IPlanRepository
 from app.domain.chat.repository import IConversationRepository
 from app.domain.ingestion.repository import IDocumentRepository
 from app.domain.processing.column_profile import ITabularProfileRepository
@@ -193,6 +194,31 @@ _ADMIN_AUDIT_LOG_REPOSITORY_MODULES: tuple[str, ...] = (
 )
 
 
+PlanRepositoryBuilder = Callable[[], IPlanRepository]
+
+#: backend name (matches `system_config.db.active`) -> zero-arg builder.
+PLAN_REPOSITORY_REGISTRY: dict[str, PlanRepositoryBuilder] = {}
+
+
+def register_plan_repository(
+    backend: str,
+) -> Callable[[PlanRepositoryBuilder], PlanRepositoryBuilder]:
+    """Decorator registering a builder as the `IPlanRepository` factory for `backend`."""
+
+    def _decorator(builder: PlanRepositoryBuilder) -> PlanRepositoryBuilder:
+        PLAN_REPOSITORY_REGISTRY[backend] = builder
+        return builder
+
+    return _decorator
+
+
+#: Modules that self-register an `IPlanRepository` builder when imported.
+_PLAN_REPOSITORY_MODULES: tuple[str, ...] = (
+    "app.infrastructure.db.postgres.plan_repository",
+    "app.infrastructure.db.mongo.plan_repository",
+)
+
+
 def _ensure_registered() -> None:
     for module_name in _USER_REPOSITORY_MODULES:
         import_module(module_name)
@@ -206,6 +232,8 @@ def _ensure_registered() -> None:
         import_module(module_name)
     for module_name in _ADMIN_AUDIT_LOG_REPOSITORY_MODULES:
         import_module(module_name)
+    for module_name in _PLAN_REPOSITORY_MODULES:
+        import_module(module_name)
 
 
 def available_backends() -> set[str]:
@@ -218,6 +246,7 @@ def available_backends() -> set[str]:
         & TABULAR_PROFILE_REPOSITORY_REGISTRY.keys()
         & TABULAR_STORE_REGISTRY.keys()
         & ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY.keys()
+        & PLAN_REPOSITORY_REGISTRY.keys()
     )
 
 
@@ -335,6 +364,25 @@ class RepositoryFactory:
             known = sorted(ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY)
             raise ValueError(
                 f"No admin audit log repository registered for db backend {backend!r}. "
+                f"Known backends: {known}"
+            ) from exc
+        return builder()
+
+    async def get_plan_repository(self, backend: str | None = None) -> IPlanRepository:
+        """Return the `IPlanRepository` of `backend`, by default the active one.
+
+        Raises:
+            ValueError: if no repository is registered for the backend.
+        """
+        if backend is None:
+            db_section = await self._config_service.get("db")
+            backend = db_section.get("active", "postgres")
+        try:
+            builder = PLAN_REPOSITORY_REGISTRY[backend]
+        except KeyError as exc:
+            known = sorted(PLAN_REPOSITORY_REGISTRY)
+            raise ValueError(
+                f"No plan repository registered for db backend {backend!r}. "
                 f"Known backends: {known}"
             ) from exc
         return builder()

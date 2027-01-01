@@ -18,6 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.admin import AdminAction, AdminAuditLog, IAdminAuditLogRepository
+from app.domain.billing import IPlanRepository
 from app.domain.chat.repository import IConversationRepository
 from app.domain.ingestion import Document
 from app.domain.ingestion.repository import IDocumentRepository
@@ -29,6 +30,7 @@ from app.infrastructure.db.mongo.admin_audit_log_repository import MongoAdminAud
 from app.infrastructure.db.mongo.conversation_repository import MongoConversationRepository
 from app.infrastructure.db.mongo.document_repository import MongoDocumentRepository
 from app.infrastructure.db.mongo.json_text import from_json_text
+from app.infrastructure.db.mongo.plan_repository import MongoPlanRepository
 from app.infrastructure.db.mongo.tabular_profile_repository import MongoTabularProfileRepository
 from app.infrastructure.db.mongo.tabular_store import MongoTabularStore
 from app.infrastructure.db.mongo.user_repository import MongoUserRepository
@@ -43,6 +45,7 @@ from app.infrastructure.db.postgres.models import (
     TabularColumnProfileModel,
     TabularRowModel,
 )
+from app.infrastructure.db.postgres.plan_repository import PostgresPlanRepository
 from app.infrastructure.db.postgres.tabular_profile_repository import (
     PostgresTabularProfileRepository,
 )
@@ -67,6 +70,7 @@ class Backend(ABC):
     profiles: ITabularProfileRepository
     rows: ITabularStore
     audit_log: IAdminAuditLogRepository
+    plans: IPlanRepository
     #: Raised for a second profile of a column. The interface doesn't name it.
     duplicate_column_error: type[Exception]
 
@@ -180,6 +184,7 @@ def build_postgres_backend(sessionmaker: async_sessionmaker[AsyncSession]) -> Po
         profiles=PostgresTabularProfileRepository(sessionmaker),
         rows=PostgresTabularStore(sessionmaker),
         audit_log=PostgresAdminAuditLogRepository(sessionmaker),
+        plans=PostgresPlanRepository(sessionmaker),
         duplicate_column_error=IntegrityError,
         sessionmaker=sessionmaker,
     )
@@ -193,6 +198,7 @@ def build_mongo_backend(connection: mongo.MongoConnection) -> MongoBackend:
         profiles=MongoTabularProfileRepository(connection),
         rows=MongoTabularStore(connection),
         audit_log=MongoAdminAuditLogRepository(connection),
+        plans=MongoPlanRepository(connection),
         duplicate_column_error=ValueError,
         connection=connection,
     )

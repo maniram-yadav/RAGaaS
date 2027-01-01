@@ -25,6 +25,7 @@ MESSAGES = "messages"
 COLUMN_PROFILES = "tabular_column_profiles"
 TABULAR_ROWS = "tabular_rows"
 ADMIN_AUDIT_LOGS = "admin_audit_logs"
+PLANS = "plans"
 
 #: MongoDB has no migrations here: collections appear with the first write, and
 #: creating an index that already exists does nothing.
