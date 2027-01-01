@@ -75,10 +75,13 @@ class Settings(BaseSettings):
     # --- Content moderation provider credentials ---
     openai_moderation_api_key: SecretStr = SecretStr("")
 
-    # --- Object storage credentials (empty: boto3 looks for them itself, e.g. an IAM role) ---
+    # --- Object storage credentials (empty AWS ones: boto3 looks for them itself, e.g. an IAM role)
     aws_access_key_id: SecretStr = SecretStr("")
     aws_secret_access_key: SecretStr = SecretStr("")
     aws_session_token: SecretStr = SecretStr("")
+    # Path of a credentials file (empty: Google's library looks for credentials itself)
+    google_application_credentials: str = ""
+    azure_storage_connection_string: SecretStr = SecretStr("")
 
     # --- Auth ---
     jwt_algorithm: str = "HS256"

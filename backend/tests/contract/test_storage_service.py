@@ -8,7 +8,7 @@ import pytest
 
 from app.domain.storage.errors import StorageObjectNotFoundError
 from app.domain.storage.service import IStorageService
-from tests.contract.storage_backends import OnLocalFs, OnS3
+from tests.contract.storage_backends import OnAzure, OnGcs, OnLocalFs, OnS3
 
 
 class StorageServiceContract:
@@ -29,6 +29,8 @@ class StorageServiceContract:
             "100% #1 a+b&c=d.txt",
             "%2e%2e%2f.txt",
             "données-数据.csv",
+            "line\r\nbreak\x00.txt",
+            "trailing.dots..",
             "../../etc/passwd",
             "..\\..\\windows\\system.ini",
             "/absolute/path.txt",
@@ -85,4 +87,12 @@ class TestLocalFsStorage(OnLocalFs, StorageServiceContract):
 
 
 class TestS3Storage(OnS3, StorageServiceContract):
+    pass
+
+
+class TestGcsStorage(OnGcs, StorageServiceContract):
+    pass
+
+
+class TestAzureBlobStorage(OnAzure, StorageServiceContract):
     pass

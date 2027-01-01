@@ -26,8 +26,8 @@ template files in sync in one pass.
 | `storage` | `active` | Which `IStorageService` backend is active | `local` (`local` \| `s3` \| `gcs` \| `azure`) |
 | `storage` | `local.base_path` | Local filesystem storage root | `./var/storage` |
 | `storage` | `s3.bucket`, `s3.region` | S3 target (STORY-046). The bucket must exist; the region must be the bucket's. Both are required when `storage.active` is `s3` | empty |
-| `storage` | `gcs.bucket` | GCS target (STORY-047) | empty |
-| `storage` | `azure.container` | Azure Blob target (STORY-047) | empty |
+| `storage` | `gcs.bucket` | GCS target (STORY-047). The bucket must exist. Required when `storage.active` is `gcs` | empty |
+| `storage` | `azure.container` | Azure Blob target (STORY-047). The container must exist. Required when `storage.active` is `azure` | empty |
 | `llm` | `active` | Which `ILLMProvider` is active | `openai` (`openai` \| `anthropic` \| `azure_openai` \| `ollama`) |
 | `llm` | `model` | Model name passed to the active provider | `gpt-4o-mini` |
 | `llm` | `temperature` | Generation temperature | `0.2` |
@@ -76,7 +76,9 @@ Credentials/secrets are **never** stored here, even for an "active" provider —
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 credentials (STORY-046). If both are empty, boto3 looks for credentials itself, e.g. an IAM role |
 | `AWS_SESSION_TOKEN` | Only needed with temporary S3 credentials (STORY-046). Default empty |
 | `AWS_S3_BUCKET`, `AWS_REGION` | `ConfigService` fallback for `storage.s3.bucket`/`storage.s3.region` |
-| `LOCAL_STORAGE_BASE_PATH`, `GCS_BUCKET`, `GOOGLE_APPLICATION_CREDENTIALS`, `AZURE_STORAGE_*` | Storage provider credentials/targets |
+| `GOOGLE_APPLICATION_CREDENTIALS` | Path of a Google credentials file for GCS (STORY-047). If empty, Google's library looks for credentials itself, e.g. an attached service account |
+| `AZURE_STORAGE_CONNECTION_STRING` | Azure Blob credentials (STORY-047). Must contain an `AccountKey`, which signs the presigned URLs |
+| `LOCAL_STORAGE_BASE_PATH`, `GCS_BUCKET`, `AZURE_STORAGE_CONTAINER` | `ConfigService` fallback for `storage.local.base_path`/`storage.gcs.bucket`/`storage.azure.container` |
 | `STRIPE_*`, `RAZORPAY_*`, `PAYPAL_*` | Payment provider credentials |
 | `OPENAI_MODERATION_API_KEY` | Moderation provider credential. Required for chat: without it every message gets a 503 (STORY-044) |
 | `NEXT_PUBLIC_API_BASE_URL` | Frontend → backend API base URL |

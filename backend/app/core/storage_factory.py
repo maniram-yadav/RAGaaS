@@ -3,8 +3,7 @@
 Reads `system_config.storage.active` through `ConfigService` (STORY-003) and
 looks up the matching builder in a registry dict (Factory + Open/Closed),
 mirroring `app.core.repository_factory.RepositoryFactory`'s established
-pattern. A new storage backend (e.g. S3/GCS/Azure, STORY-046/STORY-047) is
-added purely by:
+pattern. A new storage backend is added purely by:
 
 1. A new module implementing `IStorageService` that calls
    `register_storage_service("s3")` on itself at import time.
@@ -61,6 +60,8 @@ def register_storage_service(
 _STORAGE_SERVICE_MODULES: tuple[str, ...] = (
     "app.infrastructure.storage.local",
     "app.infrastructure.storage.s3",
+    "app.infrastructure.storage.gcs",
+    "app.infrastructure.storage.azure",
 )
 
 

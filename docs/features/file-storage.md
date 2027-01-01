@@ -3,13 +3,14 @@
 ## Overview
 
 Establishes the file-storage abstraction used by every feature that persists raw file bytes (document
-uploads first, STORY-010), with two backends: the local disk and Amazon S3. Implements plan
+uploads first, STORY-010), with four backends: the local disk, Amazon S3,
+Google Cloud Storage and Azure Blob Storage. Implements plan
 §4.9/§4.10/§5's Dependency Inversion/Open-Closed decisions for storage exactly as
 `RepositoryFactory` (STORY-004) did for the DB layer: business logic and API routers depend only on
 `app.domain.storage.service.IStorageService`, never on a concrete `LocalFsStorage`/`S3Storage`/...
 class, and the active backend is resolved at runtime through a registry-based `StorageFactory` reading
 `system_config.storage.active` via `ConfigService` (STORY-003). STORY-046 added
-`S3Storage` this way; STORY-047 will add `GcsStorage` and `AzureBlobStorage`.
+`S3Storage` this way, and STORY-047 `GcsStorage` and `AzureBlobStorage`.
 
 ## Interfaces / contracts
 
@@ -26,15 +27,17 @@ class, and the active backend is resolved at runtime through a registry-based `S
   (created lazily if missing) and returns its absolute path as a `file://` URI
   (`pathlib.Path.as_uri()`, RFC 8089 — portable across Windows and POSIX; round-tripped back to a `Path`
   via `urllib.request.url2pathname`). The incoming `filename` is sanitized (directory components
-  stripped, by `sanitize_filename` in `filenames.py`, which `S3Storage` shares) so a crafted value
+  stripped and control characters replaced, by `sanitize_filename` in `filenames.py`, which all backends share) so a crafted value
   like `"../../etc/passwd"` can't escape `base_path`. File I/O runs off the
   event loop via `asyncio.to_thread`. Self-registers as the `"local"` backend builder on import.
   - **Documented `get_presigned_url()` behavior**: local storage has no HTTP layer in front of it, so
     there is no real time-limited "presigned URL" concept. After confirming the object exists, this
     implementation returns the same `file://` URI unchanged (a served-path stub) — callers running
-    against local storage should not expect a browser-fetchable HTTP(S) URL from this method. `S3Storage`
-    returns real expiring ones.
+    against local storage should not expect a browser-fetchable HTTP(S) URL from this method. The cloud
+    backends return real expiring ones.
 - `app.infrastructure.storage.s3.S3Storage` — files as objects in an S3 bucket; see below.
+- `app.infrastructure.storage.gcs.GcsStorage` — files as objects in a GCS bucket; see below.
+- `app.infrastructure.storage.azure.AzureBlobStorage` — files as blobs in an Azure container; see below.
 - `app.core.storage_factory.StorageFactory` — resolves `system_config.storage.active` via
   `ConfigService` and dispatches to the registered builder for that backend name, passing it the whole
   resolved `storage` section (unlike `RepositoryFactory`'s zero-arg builders: a storage backend's target
@@ -70,6 +73,35 @@ Before setting `storage.active` to `s3`, create the bucket (the app doesn't) and
 - S3-compatible servers are not a supported setting. The tests reach theirs through boto3's own
   `AWS_ENDPOINT_URL_S3`, which works here only with an IP address, because bucket names otherwise become part of the host.
 
+### `GcsStorage`
+
+Works like `S3Storage` (unique names, old buckets, missing objects, worker threads), with these differences:
+
+- Uris are `gs://<bucket>/<name>`. `get_gcs_client()` caches one client for the process.
+- `get_presigned_url()` signs with the private key of the credentials file. Without one, an attached service account (Cloud
+  Run, GKE, a VM) has Google's IAM API sign, which needs `roles/iam.serviceAccountTokenCreator` on itself. A developer's own
+  `gcloud` login can't sign. URLs are valid for at most 7 days; those signed by Google's IAM API can stop working earlier.
+
+Before setting `storage.active` to `gcs`, create the bucket and allow `storage.objects.create`, `storage.objects.get`,
+`storage.objects.delete` and `storage.objects.list`. Without the last one, GCS reports a missing object as denied access.
+
+### `AzureBlobStorage`
+
+Works like `S3Storage` too, with these differences:
+
+- Uris are `azure://<account>/<container>/<name>`. Container names are only unique within a storage account, so a uri of
+  another account than the configured one is refused with a `ValueError`. Otherwise its file would look deleted.
+- `AZURE_STORAGE_CONNECTION_STRING` must contain an `AccountKey`, which signs the presigned URLs. A connection string with a
+  shared access signature, and managed identities, are not supported.
+- Changing the account key makes all presigned URLs invalid. `get_blob_service_client()` caches one client for the
+  process, so a changed connection string needs a restart.
+- Deleting a file also deletes its snapshots.
+
+Before setting `storage.active` to `azure`, create the container.
+
+For both: switching doesn't move files, and soft delete or versioning keeps deleted files for a while. New GCS buckets have
+soft delete (7 days) switched on by default.
+
 ## Config knobs
 
 - `system_config.storage.active` (default `"local"` via `STORAGE_ACTIVE` in `.env.example`) — resolved
@@ -81,6 +113,11 @@ Before setting `storage.active` to `s3`, create the bucket (the app doesn't) and
   are required when `s3` is active.
 - `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_SESSION_TOKEN` for temporary credentials — env only. Leave them
   empty to let boto3 find credentials itself, such as an IAM role.
+- `system_config.storage.gcs.bucket` (fallback `GCS_BUCKET`) — required when `gcs` is active.
+- `GOOGLE_APPLICATION_CREDENTIALS` — env only: the path of a credentials file. Leave it empty to let Google's library find
+  credentials itself, such as an attached service account.
+- `system_config.storage.azure.container` (fallback `AZURE_STORAGE_CONTAINER`) — required when `azure` is active.
+- `AZURE_STORAGE_CONNECTION_STRING` — env only, required when `azure` is active.
 
 See [docs/reference/configuration.md](../reference/configuration.md) for the full precedence rule.
 
@@ -99,22 +136,28 @@ See [docs/reference/configuration.md](../reference/configuration.md) for the ful
   `LocalFsStorage` resolved with the configured `base_path`, and a clean `ValueError` for an
   unregistered backend. Uses a fake `IStorageService`/`ConfigService`, no real filesystem/DB dependency
   beyond `tmp_path`.
-- `backend/tests/contract/test_storage_service.py` — the contract of `IStorageService`, run against `LocalFsStorage` and
-  `S3Storage`. To add a backend, add a mixin to `storage_backends.py` and a subclass of the contract.
+- `backend/tests/contract/test_storage_service.py` — the contract of `IStorageService`, run against all four
+  backends. To add a backend, add a mixin to `storage_backends.py` and a subclass of the contract.
 - `backend/tests/integration/storage/test_s3.py` — what is specific to S3: downloading through a presigned URL, changing
   the bucket, resolution through `StorageFactory`, and not blocking the event loop.
 - `backend/tests/unit/infrastructure/storage/test_s3.py` — keys, uris, configuration, credentials and denied access.
+- `backend/tests/integration/storage/test_gcs.py`, `test_azure.py` and `backend/tests/unit/infrastructure/storage/test_gcs.py`,
+  `test_azure.py` — the same for GCS and Azure, plus signing without a private key (GCS, with a mock) and other accounts (Azure).
+- `backend/tests/unit/infrastructure/storage/test_filenames.py` — the names of stored objects.
 
-The S3 tests use a local moto server over HTTP. It needs no Docker, and the credentials are fake. Moto doesn't check
-signatures or expiry, so the tests check the signing parameters of the URL instead.
+All of them use local servers over HTTP and fake credentials: moto for S3, and two containers, fake-gcs-server for GCS and
+Azurite for Azure. Azurite checks signatures and expiry. Moto and fake-gcs-server don't, so for S3 and GCS the tests check the
+signing parameters of the URL instead. Nothing has been tried against the real clouds.
 
 Run with (from `backend/`):
 
 ```
-pytest tests/unit tests/integration/storage tests/contract/test_storage_service.py -q   # no Docker needed
+pytest tests/unit -q                                                                    # no Docker needed
+pytest tests/integration/storage tests/contract/test_storage_service.py -q              # needs Docker
 ```
 
 ## Story references
 
 - STORY-005 — `IStorageService`/`LocalFsStorage`/`StorageFactory` foundational implementation.
 - STORY-046 — `S3Storage` and the storage contract tests.
+- STORY-047 — `GcsStorage` and `AzureBlobStorage`.

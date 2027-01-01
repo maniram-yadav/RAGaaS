@@ -37,6 +37,8 @@ python-multipart==0.0.9
 email-validator==2.3.0  # pydantic EmailStr support (STORY-006 signup request validation)
 stripe==10.10.0
 boto3==1.45.11  # S3Storage (STORY-046)
+google-cloud-storage==3.18.2  # GcsStorage (STORY-047)
+azure-storage-blob==12.31.1  # AzureBlobStorage (STORY-047)
 pandas==2.2.2
 openpyxl==3.1.5
 pypdf==4.3.1

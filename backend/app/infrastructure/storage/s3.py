@@ -13,7 +13,6 @@ import asyncio
 from collections.abc import Callable
 from functools import lru_cache, partial
 from typing import Any, TypeVar
-from uuid import uuid4
 
 from boto3.session import Session
 from botocore.config import Config
@@ -23,23 +22,14 @@ from app.core.settings import get_settings
 from app.core.storage_factory import register_storage_service
 from app.domain.storage.errors import StorageObjectNotFoundError
 from app.domain.storage.service import IStorageService
-from app.infrastructure.storage.filenames import sanitize_filename
+from app.infrastructure.storage.filenames import new_object_name
 
 _SCHEME = "s3://"
-
-#: S3 limits a key to 1024 bytes, and `documents.storage_uri` holds 1024 characters.
-_MAX_NAME_BYTES = 200
 
 #: The reply to a HEAD request has no body, so its code is only the HTTP status.
 _NOT_FOUND_CODES = frozenset({"NoSuchKey", "NoSuchBucket", "404"})
 
 _T = TypeVar("_T")
-
-
-def _new_key(filename: str) -> str:
-    """A unique key ending in the (possibly shortened) name, so the extension is kept."""
-    name = sanitize_filename(filename).encode("utf-8", "replace")[-_MAX_NAME_BYTES:]
-    return f"{uuid4().hex}_{name.decode('utf-8', 'ignore')}"
 
 
 def _parse_uri(uri: str) -> tuple[str, str]:
@@ -69,7 +59,7 @@ class S3Storage(IStorageService):
         self._get_client = get_client
 
     async def save(self, filename: str, content: bytes) -> str:
-        key = _new_key(filename)
+        key = new_object_name(filename)
 
         def _put() -> None:
             self._get_client().put_object(Bucket=self._bucket, Key=key, Body=content)
