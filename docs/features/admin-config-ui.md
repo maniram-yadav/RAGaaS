@@ -32,7 +32,7 @@ All in `frontend/features/admin/`, shown by `app/(portal)/admin/page.tsx`:
 - **503 or a lost response:** part of the change may be saved. The page loads the configuration again and keeps only the
   edits that weren't saved.
 - **Settings of other storage providers** are hidden, and edits of them aren't sent.
-- **Payment provider:** only shown. The backend refuses every change of it until STORY-053 adds payment providers.
+- **Payment provider:** only shown. The backend accepts only `stripe` so far (STORY-053), so there is nothing to choose yet.
 - **Not in the form:** the embedding, vector store, retrieval, safety and ingestion settings. Change them through the API.
 
 ### Adding a provider

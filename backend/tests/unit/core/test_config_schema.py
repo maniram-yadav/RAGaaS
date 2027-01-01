@@ -30,6 +30,8 @@ def _environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "AZURE_STORAGE_CONNECTION_STRING",
         "AWS_S3_BUCKET",
         "AWS_REGION",
+        "STRIPE_SECRET_KEY",
+        "STRIPE_WEBHOOK_SECRET",
     ):
         monkeypatch.setenv(name, "")
     get_settings.cache_clear()
@@ -61,7 +63,7 @@ def test_every_section_has_a_schema() -> None:
     assert SECTION_SCHEMAS.keys() == SECTION_DEFAULT_BUILDERS.keys()
 
 
-@pytest.mark.parametrize("section", sorted(SECTION_SCHEMAS.keys() - {"payment"}))
+@pytest.mark.parametrize("section", sorted(SECTION_SCHEMAS))
 def test_the_defaults_and_the_documented_example_are_valid(section: str) -> None:
     default = _default(section)
     example = known_settings(section, json.loads(EXAMPLE.read_text("utf-8"))[section])
@@ -97,7 +99,7 @@ def test_valid_changes(path: str, value: object) -> None:
         ("llm/embedding_active", "openai"),
         ("vectorstore/active", "qdrant"),
         ("safety/moderation/active", "openai"),
-        ("payment/active", "none yet"),
+        ("payment/active", "stripe"),
     ],
 )
 def test_an_unknown_provider_is_refused_and_the_known_ones_are_named(
@@ -205,6 +207,22 @@ def test_a_provider_without_its_credential_is_refused(monkeypatch: pytest.Monkey
     monkeypatch.setenv("ANTHROPIC_API_KEY", "key")
     get_settings.cache_clear()
     assert _check("llm/active", "anthropic") == []
+
+
+def test_a_payment_provider_needs_both_of_its_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    def check() -> list[str]:
+        problems = check_section("payment", {"active": "stripe"}, {"active": "other"})
+        return [problem.message for problem in problems]
+
+    assert check() == ["Can't be used: STRIPE_SECRET_KEY is not set"]
+
+    monkeypatch.setenv("STRIPE_SECRET_KEY", "key")
+    get_settings.cache_clear()
+    assert check() == ["Can't be used: STRIPE_WEBHOOK_SECRET is not set"]
+
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "secret")
+    get_settings.cache_clear()
+    assert check() == []
 
 
 def test_other_settings_can_change_while_the_credential_is_missing() -> None:

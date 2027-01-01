@@ -25,11 +25,13 @@ from app.core import (
     embedding_provider_factory,
     llm_provider_factory,
     moderation_provider_factory,
+    payment_provider_factory,
     repository_factory,
     storage_factory,
     vector_store_factory,
 )
 from app.domain.admin.errors import ConfigProblem
+from app.domain.billing.errors import PaymentProviderError
 from app.domain.generation.errors import LLMProviderError
 from app.domain.ingestion.errors import UnsupportedFileTypeError
 from app.domain.ingestion.loaders.factory import LoaderFactory
@@ -68,17 +70,16 @@ def _vector_stores() -> Registry:
     return vector_store_factory.VECTOR_STORE_REGISTRY
 
 
-def _payment_providers() -> Collection[str]:
-    """None can be selected before STORY-053 adds the first one and its registry."""
-    return ()
+def _payment_providers() -> Registry:
+    payment_provider_factory._ensure_registered()
+    return payment_provider_factory.PAYMENT_PROVIDER_REGISTRY
 
 
 def _one_of(available: Callable[[], Collection[str]]) -> AfterValidator:
     def _check(name: str) -> str:
         names = available()
         if name not in names:
-            available_names = ", ".join(sorted(names)) or "none yet"
-            raise ValueError(f"Unknown provider. Available: {available_names}")
+            raise ValueError(f"Unknown provider. Available: {', '.join(sorted(names))}")
         return name
 
     return AfterValidator(_check)
@@ -259,12 +260,19 @@ _PROVIDERS: tuple[_ProviderSetting, ...] = (
     _ProviderSetting(("storage", "active"), _storage_backends),
     _ProviderSetting(("llm", "active"), _llm_providers),
     _ProviderSetting(("llm", "embedding_active"), _embedding_providers),
+    _ProviderSetting(("payment", "active"), _payment_providers),
     _ProviderSetting(("vectorstore", "active"), _vector_stores),
     _ProviderSetting(("safety", "moderation", "active"), _moderation_providers),
 )
 
 #: What the builders raise if a setting or credential is missing.
-_NOT_USABLE = (ValueError, LLMProviderError, EmbeddingProviderError, ModerationProviderError)
+_NOT_USABLE = (
+    ValueError,
+    LLMProviderError,
+    EmbeddingProviderError,
+    ModerationProviderError,
+    PaymentProviderError,
+)
 
 
 def _check_providers(

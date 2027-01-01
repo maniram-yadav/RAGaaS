@@ -46,8 +46,7 @@ unknown settings are refused.
   backend must have every repository (`available_backends()` in `repository_factory.py`).
 - **Newly selected or reconfigured providers** are also built once, without a request to them. That finds a missing
   bucket, and a missing credential in the environment of the API process. It doesn't prove that they work.
-- **`payment.active`** can't be changed yet, because no payment provider exists. STORY-053 has to make
-  `_payment_providers` return its registry.
+- **`payment.active`** only accepts `stripe`, the only payment provider so far (STORY-053).
 - **Credentials:** there is no setting for one, and free texts that look like one (`sk-...`, `AKIA...`,
   a URL with a password, ...) are refused. That is a last resort: many credentials have no recognizable shape.
 
@@ -94,3 +93,4 @@ From `backend/`; the last two need Docker:
 ## Story references
 
 - STORY-050 — everything above.
+- STORY-053 — `payment.active` is checked against the registry of `PaymentProviderFactory`.

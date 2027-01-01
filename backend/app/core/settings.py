@@ -79,6 +79,10 @@ class Settings(BaseSettings):
     # --- Content moderation provider credentials ---
     openai_moderation_api_key: SecretStr = SecretStr("")
 
+    # --- Payment provider credentials ---
+    stripe_secret_key: SecretStr = SecretStr("")
+    stripe_webhook_secret: SecretStr = SecretStr("")
+
     # --- Object storage credentials (empty AWS ones: boto3 looks for them itself, e.g. an IAM role)
     aws_access_key_id: SecretStr = SecretStr("")
     aws_secret_access_key: SecretStr = SecretStr("")
