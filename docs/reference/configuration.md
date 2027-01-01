@@ -29,9 +29,9 @@ template files in sync in one pass.
 | `storage` | `gcs.bucket` | GCS target (STORY-047). The bucket must exist. Required when `storage.active` is `gcs` | empty |
 | `storage` | `azure.container` | Azure Blob target (STORY-047). The container must exist. Required when `storage.active` is `azure` | empty |
 | `llm` | `active` | Which `ILLMProvider` is active | `openai` (`openai` \| `anthropic` \| `azure_openai` \| `ollama`) |
-| `llm` | `model` | Model name passed to the active provider | `gpt-4o-mini` |
-| `llm` | `temperature` | Generation temperature | `0.2` |
-| `llm` | `max_tokens` | Generation max tokens | `1024` |
+| `llm` | `model` | Model name passed to the active provider, so change it together with `llm.active`. For `azure_openai` it is the *deployment* name; for `ollama`, a model already pulled on the server. See [LLM providers](../features/llm-providers.md) for models that don't work yet | `gpt-4o-mini` |
+| `llm` | `temperature` | Generation temperature. Anthropic accepts 0 to 1, and it is ignored for Claude models that have no temperature (4.7 and later) | `0.2` |
+| `llm` | `max_tokens` | Generation max tokens. Claude models that think spend part of it on thinking | `1024` |
 | `llm` | `embedding_active` | Which `IEmbeddingProvider` is active, independent of `llm.active` (STORY-016). Changing it, or `embedding_model`, makes already stored vectors incompatible: documents must be re-embedded | `openai` (only option so far) |
 | `llm` | `embedding_model` | Model name for `IEmbeddingProvider` | `text-embedding-3-small` |
 | `payment` | `active` | Which `IPaymentProvider` is active | `stripe` (`stripe` \| `razorpay` \| `paypal`) |
@@ -72,7 +72,7 @@ Credentials/secrets are **never** stored here, even for an "active" provider —
 | `QDRANT_URL`, `QDRANT_API_KEY` | Default vector store |
 | `JWT_ALGORITHM` | python-jose signing algorithm (STORY-006), paired with `APP_SECRET_KEY` |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES`, `JWT_REFRESH_TOKEN_EXPIRE_DAYS` | Token lifetimes |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY`/`_ENDPOINT`, `OLLAMA_BASE_URL` | LLM/embedding provider credentials |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY`/`_ENDPOINT`, `OLLAMA_BASE_URL` | LLM/embedding provider credentials. Only those of the active providers are needed. `AZURE_OPENAI_ENDPOINT` is the resource's URL; `OLLAMA_BASE_URL` defaults to `http://localhost:11434` (STORY-048) |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | S3 credentials (STORY-046). If both are empty, boto3 looks for credentials itself, e.g. an IAM role |
 | `AWS_SESSION_TOKEN` | Only needed with temporary S3 credentials (STORY-046). Default empty |
 | `AWS_S3_BUCKET`, `AWS_REGION` | `ConfigService` fallback for `storage.s3.bucket`/`storage.s3.region` |

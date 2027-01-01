@@ -71,6 +71,10 @@ class Settings(BaseSettings):
 
     # --- LLM / embedding provider credentials ---
     openai_api_key: SecretStr = SecretStr("")
+    anthropic_api_key: SecretStr = SecretStr("")
+    azure_openai_api_key: SecretStr = SecretStr("")
+    azure_openai_endpoint: str = ""
+    ollama_base_url: str = "http://localhost:11434"
 
     # --- Content moderation provider credentials ---
     openai_moderation_api_key: SecretStr = SecretStr("")

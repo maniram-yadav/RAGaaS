@@ -26,6 +26,12 @@ langchain-openai==0.2.1
 openai==1.109.1  # imported directly by OpenAIEmbeddingProvider (STORY-016); otherwise only a floating
                  # transitive dependency of langchain-openai
 langchain-anthropic==0.2.1
+anthropic==0.125.0  # imported directly by AnthropicProvider (STORY-048); otherwise only a floating
+                    # transitive dependency of langchain-anthropic
+langchain-ollama==0.3.3  # OllamaProvider (STORY-048); newer releases need a newer langchain-core than
+                         # the other langchain pins allow
+ollama==0.6.5  # imported directly by OllamaProvider (STORY-048); otherwise only a floating transitive
+               # dependency of langchain-ollama
 qdrant-client==1.11.2
 pgvector==0.3.4
 python-jose[cryptography]==3.3.0

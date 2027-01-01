@@ -35,7 +35,12 @@ def register_llm_provider(
 
 
 #: Modules that self-register a builder when imported.
-_LLM_PROVIDER_MODULES: tuple[str, ...] = ("app.infrastructure.llm.openai_provider",)
+_LLM_PROVIDER_MODULES: tuple[str, ...] = (
+    "app.infrastructure.llm.openai_provider",
+    "app.infrastructure.llm.anthropic_provider",
+    "app.infrastructure.llm.azure_openai_provider",
+    "app.infrastructure.llm.ollama_provider",
+)
 
 
 def _ensure_registered() -> None:
