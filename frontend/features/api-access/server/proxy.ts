@@ -9,6 +9,8 @@ import { allowedBackendPath } from "./allowlist";
 const REQUEST_HEADERS = ["accept", "content-type"];
 const RESPONSE_HEADERS = ["content-type", "retry-after"];
 
+const BODY_METHODS = ["POST", "PUT"];
+
 function pickHeaders(source: Headers, names: string[]): Headers {
   const picked = new Headers();
   for (const name of names) {
@@ -46,7 +48,7 @@ export async function forwardToBackend(request: NextRequest): Promise<Response> 
     const init: RequestInit & { duplex: "half" } = {
       method: request.method,
       headers,
-      body: request.method === "POST" ? request.body : null,
+      body: BODY_METHODS.includes(request.method) ? request.body : null,
       duplex: "half", // Required by Node for a streamed request body.
       cache: "no-store",
       redirect: "error", // The token must not follow a redirect elsewhere.

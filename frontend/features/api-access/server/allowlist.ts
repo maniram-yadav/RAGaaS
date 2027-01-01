@@ -1,7 +1,7 @@
 const PREFIX = "/api/backend/";
 const ID = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 
-/** Everything browser code may reach (backend/app/api/{documents,chat}.py). */
+/** Everything browser code may reach (backend/app/api/{documents,chat,admin}.py). */
 const ALLOWED: ReadonlyArray<readonly [method: string, path: RegExp]> = [
   ["GET", /^documents$/],
   ["POST", /^documents\/upload$/],
@@ -11,6 +11,8 @@ const ALLOWED: ReadonlyArray<readonly [method: string, path: RegExp]> = [
   ["GET", new RegExp(`^conversations/${ID}$`)],
   ["DELETE", new RegExp(`^conversations/${ID}$`)],
   ["POST", new RegExp(`^chat/(?:${ID}/)?message(?:/stream)?$`)],
+  ["GET", /^admin\/config$/],
+  ["PUT", /^admin\/config$/],
 ];
 
 /**

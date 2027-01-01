@@ -6,7 +6,7 @@ import type { AddressInfo } from "node:net";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { DELETE, GET, POST } from "../../../app/api/backend/[...path]/route";
+import { DELETE, GET, POST, PUT } from "../../../app/api/backend/[...path]/route";
 
 const ID = "3f2b8c1e-0000-4000-8000-00000000abcd";
 const COOKIES = "ragaas_access=access-token; ragaas_refresh=refresh-token; other=1";
@@ -16,7 +16,7 @@ let handle: (request: IncomingMessage, response: ServerResponse) => void;
 let received: IncomingMessage[];
 
 function call(
-  method: "GET" | "POST" | "DELETE",
+  method: "GET" | "POST" | "PUT" | "DELETE",
   path: string,
   init: { headers?: Record<string, string>; body?: BodyInit; signal?: AbortSignal } = {},
 ): Promise<Response> {
@@ -26,7 +26,7 @@ function call(
     ...init,
     headers: { cookie: COOKIES, ...init.headers },
   } as ConstructorParameters<typeof NextRequest>[1]);
-  return { GET, POST, DELETE }[method](request);
+  return { GET, POST, PUT, DELETE }[method](request);
 }
 
 function deferred<T = void>() {
@@ -68,10 +68,26 @@ describe("forwarding", () => {
     ["POST", `chat/${ID}/message`],
     ["POST", "chat/message/stream"],
     ["POST", `chat/${ID}/message/stream`],
+    ["GET", "admin/config"],
+    ["PUT", "admin/config"],
   ] as const)("%s %s reaches the backend with the bearer token", async (method, path) => {
     expect((await call(method, path)).status).toBe(200);
     expect(received[0]).toMatchObject({ method, url: `/api/${path}` });
     expect(received[0].headers.authorization).toBe("Bearer access-token");
+  });
+
+  it("sends the body of a PUT", async () => {
+    let body = "";
+    handle = async (request, response) => {
+      for await (const chunk of request) body += chunk;
+      response.end("{}");
+    };
+    await call("PUT", "admin/config", {
+      headers: { "content-type": "application/json" },
+      body: '{"llm":{"active":"ollama"}}',
+    });
+    expect(body).toBe('{"llm":{"active":"ollama"}}');
+    expect(received[0].headers["content-type"]).toBe("application/json");
   });
 
   it("sends no cookies or other browser headers to the backend", async () => {
@@ -232,6 +248,10 @@ describe("rejected requests", () => {
     ["GET", "Documents"],
     ["POST", "chat/not-a-uuid/message"],
     ["POST", "chat/message/stream/x"],
+    ["POST", "admin/config"],
+    ["DELETE", "admin/config"],
+    ["GET", "admin"],
+    ["GET", "admin/config/llm"],
   ] as const)("%s %s is not on the allow-list", async (method, path) => {
     expect((await call(method, path)).status).toBe(404);
     expect(received).toHaveLength(0);
@@ -242,6 +262,7 @@ describe("rejected requests", () => {
     expect((await call("POST", "chat/message", { headers, body: "{}" })).status).toBe(403);
     expect((await call("POST", "documents/upload", { headers, body: "x" })).status).toBe(403);
     expect((await call("DELETE", `documents/${ID}`, { headers })).status).toBe(403);
+    expect((await call("PUT", "admin/config", { headers, body: "{}" })).status).toBe(403);
     expect(received).toHaveLength(0);
   });
 

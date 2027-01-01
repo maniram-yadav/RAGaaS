@@ -1,6 +1,6 @@
 /**
- * Browser-side access to the backend's chat, conversation and document
- * endpoints, through this app's `/api/backend/*` route handler.
+ * Browser-side access to the backend's chat, conversation, document
+ * and admin endpoints, through this app's `/api/backend/*` route handler.
  */
 import { AuthApiError, refreshSession } from "../auth/api";
 import { hardNavigate } from "../auth/navigation";

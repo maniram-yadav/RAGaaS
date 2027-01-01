@@ -105,6 +105,18 @@ describe("acceptance flow", () => {
   });
 });
 
+describe("administration link", () => {
+  it.each([
+    ["admin", true],
+    ["owner", false],
+    ["member", false],
+  ])("for the role %s: %s", async (role, shown) => {
+    await send(signupRoute, ada);
+    backend.override = { path: "/api/me", status: 200, body: { ...ada, role } };
+    expect((await loadPortal()).includes('href="/admin"')).toBe(shown);
+  });
+});
+
 describe("cookies", () => {
   it("are httpOnly, SameSite=Lax and live as long as their token", async () => {
     const response = await send(signupRoute, ada);

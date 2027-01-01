@@ -34,6 +34,11 @@ export default async function PortalLayout({ children }: { children: ReactNode }
                 Chat
               </Link>
               <div>Billing</div>
+              {session.user.role === "admin" ? (
+                <Link href="/admin" className="block hover:text-foreground">
+                  Administration
+                </Link>
+              ) : null}
             </nav>
           </div>
           <UserMenu />
