@@ -10,8 +10,13 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.domain.ingestion import DocumentNotFoundError, DocumentStatus
-from app.domain.processing import TabularColumnProfile
+from app.domain.processing import ITabularProfileRepository, TabularColumnProfile
+from app.infrastructure.db.mongo.tabular_profile_repository import MongoTabularProfileRepository
+from app.infrastructure.db.postgres.tabular_profile_repository import (
+    PostgresTabularProfileRepository,
+)
 from tests.contract.backends import ORG, OTHER_ORG, Backend, OnMongo, OnPostgres
+from tests.contract.framework import Contract
 
 
 def _profile(document_id: UUID, column_name: str, **overrides: Any) -> TabularColumnProfile:
@@ -25,7 +30,13 @@ def _profile(document_id: UUID, column_name: str, **overrides: Any) -> TabularCo
     return TabularColumnProfile(document_id=document_id, column_name=column_name, **values)
 
 
-class TabularProfileRepositoryContract:
+class TabularProfileRepositoryContract(Contract):
+    interface = ITabularProfileRepository
+
+    @pytest.fixture
+    def subject(self, backend: Backend) -> ITabularProfileRepository:
+        return backend.profiles
+
     @pytest.fixture
     async def document_id(self, backend: Backend) -> UUID:
         return (await backend.create_document()).id
@@ -148,8 +159,8 @@ class TabularProfileRepositoryContract:
 
 
 class TestPostgresTabularProfileRepository(OnPostgres, TabularProfileRepositoryContract):
-    pass
+    implementation = PostgresTabularProfileRepository
 
 
 class TestMongoTabularProfileRepository(OnMongo, TabularProfileRepositoryContract):
-    pass
+    implementation = MongoTabularProfileRepository

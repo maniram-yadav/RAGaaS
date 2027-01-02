@@ -9,7 +9,11 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.domain.chat import Conversation, ConversationNotFoundError, Message, MessageRole
+from app.domain.chat.repository import IConversationRepository
+from app.infrastructure.db.mongo.conversation_repository import MongoConversationRepository
+from app.infrastructure.db.postgres.conversation_repository import PostgresConversationRepository
 from tests.contract.backends import ORG, OTHER_ORG, Backend, OnMongo, OnPostgres
+from tests.contract.framework import Contract
 
 LONG_AGO = datetime(2000, 1, 1, tzinfo=UTC)
 
@@ -33,7 +37,13 @@ async def _create(
     return created
 
 
-class ConversationRepositoryContract:
+class ConversationRepositoryContract(Contract):
+    interface = IConversationRepository
+
+    @pytest.fixture
+    def subject(self, backend: Backend) -> IConversationRepository:
+        return backend.conversations
+
     @pytest.fixture
     async def user_id(self, backend: Backend) -> UUID:
         return await backend.create_user()
@@ -231,8 +241,8 @@ class ConversationRepositoryContract:
 
 
 class TestPostgresConversationRepository(OnPostgres, ConversationRepositoryContract):
-    pass
+    implementation = PostgresConversationRepository
 
 
 class TestMongoConversationRepository(OnMongo, ConversationRepositoryContract):
-    pass
+    implementation = MongoConversationRepository

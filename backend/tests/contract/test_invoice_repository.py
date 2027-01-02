@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.domain.billing import (
+    IInvoiceRepository,
     Invoice,
     InvoiceNotFoundError,
     InvoiceStatus,
@@ -17,7 +18,10 @@ from app.domain.billing import (
     SubscriptionNotFoundError,
     SubscriptionStatus,
 )
+from app.infrastructure.db.mongo.invoice_repository import MongoInvoiceRepository
+from app.infrastructure.db.postgres.invoice_repository import PostgresInvoiceRepository
 from tests.contract.backends import Backend, OnMongo, OnPostgres
+from tests.contract.framework import Contract
 
 T0 = datetime(2026, 5, 1, 12, 30, 15, tzinfo=UTC)
 SECOND = timedelta(seconds=1)
@@ -52,7 +56,13 @@ def _invoice(subscription: Subscription, **overrides: object) -> Invoice:
     return Invoice(**values)  # type: ignore[arg-type]
 
 
-class InvoiceRepositoryContract:
+class InvoiceRepositoryContract(Contract):
+    interface = IInvoiceRepository
+
+    @pytest.fixture
+    def subject(self, backend: Backend) -> IInvoiceRepository:
+        return backend.invoices
+
     async def test_an_invoice_is_kept_with_all_values(self, backend: Backend) -> None:
         owner = await _subscription(backend)
         given = _invoice(owner, provider_invoice_id="$in.1", amount=2**40, currency="VND")
@@ -263,8 +273,8 @@ class InvoiceRepositoryContract:
 
 
 class TestPostgresInvoiceRepository(OnPostgres, InvoiceRepositoryContract):
-    pass
+    implementation = PostgresInvoiceRepository
 
 
 class TestMongoInvoiceRepository(OnMongo, InvoiceRepositoryContract):
-    pass
+    implementation = MongoInvoiceRepository

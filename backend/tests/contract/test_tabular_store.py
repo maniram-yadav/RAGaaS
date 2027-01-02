@@ -13,8 +13,17 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.domain.ingestion import CsvLoader, DocumentNotFoundError, DocumentStatus, TabularTable
-from app.domain.processing import AggregateFunction, Aggregation, FilterOperator, RowFilter
+from app.domain.processing import (
+    AggregateFunction,
+    Aggregation,
+    FilterOperator,
+    ITabularStore,
+    RowFilter,
+)
+from app.infrastructure.db.mongo.tabular_store import MongoTabularStore
+from app.infrastructure.db.postgres.tabular_store import PostgresTabularStore
 from tests.contract.backends import ORG, OTHER_ORG, Backend, OnMongo, OnPostgres
+from tests.contract.framework import Contract
 
 FIXTURES_DIR = Path(__file__).parents[1] / "unit/domain/ingestion/loaders/fixtures"
 #: More than either store writes at once.
@@ -47,7 +56,13 @@ def _csv_table(content: bytes) -> TabularTable:
     return table
 
 
-class TabularStoreContract:
+class TabularStoreContract(Contract):
+    interface = ITabularStore
+
+    @pytest.fixture
+    def subject(self, backend: Backend) -> ITabularStore:
+        return backend.rows
+
     @pytest.fixture
     async def document_id(self, backend: Backend) -> UUID:
         return (await backend.create_document()).id
@@ -392,8 +407,8 @@ class TabularStoreContract:
 
 
 class TestPostgresTabularStore(OnPostgres, TabularStoreContract):
-    pass
+    implementation = PostgresTabularStore
 
 
 class TestMongoTabularStore(OnMongo, TabularStoreContract):
-    pass
+    implementation = MongoTabularStore

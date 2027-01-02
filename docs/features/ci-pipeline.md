@@ -13,8 +13,8 @@ type-checks clean, its (currently trivial) tests pass, and both `Dockerfile`s pr
 
 No new classes — this story is CI/Docker configuration only:
 
-- `.github/workflows/backend-ci.yml` — two jobs: `lint-type-test` (ruff → mypy → pytest, on Python 3.11)
-  and `docker-build` (build-only, `docker/build-push-action` with `push: false`).
+- `.github/workflows/backend-ci.yml` — three jobs: `lint-type-test` (ruff → mypy → pytest, on Python 3.11),
+  `contract-tests` (STORY-059, see [contract-tests.md](contract-tests.md)) and `docker-build` (build-only, `docker/build-push-action` with `push: false`).
 - `.github/workflows/frontend-ci.yml` — mirrors the backend workflow: `lint-type-test` (eslint → tsc
   --noEmit → vitest, on Node 20) and `docker-build` (build-only).
 - `backend/Dockerfile` + `backend/.dockerignore` — multi-stage-free, `python:3.11-slim` base, installs
@@ -72,3 +72,4 @@ step each workflow performs, locally, against the actual scaffold:
 ## Story references
 
 - STORY-002 — CI pipeline (lint, type-check, test scaffolding)
+- STORY-059 — the `contract-tests` job

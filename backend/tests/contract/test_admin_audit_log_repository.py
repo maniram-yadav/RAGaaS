@@ -5,8 +5,15 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-from app.domain.admin import AdminAction, AdminAuditLog
+import pytest
+
+from app.domain.admin import AdminAction, AdminAuditLog, IAdminAuditLogRepository
+from app.infrastructure.db.mongo.admin_audit_log_repository import MongoAdminAuditLogRepository
+from app.infrastructure.db.postgres.admin_audit_log_repository import (
+    PostgresAdminAuditLogRepository,
+)
 from tests.contract.backends import Backend, OnMongo, OnPostgres
+from tests.contract.framework import Contract
 
 
 def _entry(**overrides: object) -> AdminAuditLog:
@@ -21,7 +28,13 @@ def _entry(**overrides: object) -> AdminAuditLog:
     return AdminAuditLog(**values)  # type: ignore[arg-type]
 
 
-class AdminAuditLogRepositoryContract:
+class AdminAuditLogRepositoryContract(Contract):
+    interface = IAdminAuditLogRepository
+
+    @pytest.fixture
+    def subject(self, backend: Backend) -> IAdminAuditLogRepository:
+        return backend.audit_log
+
     async def test_every_entry_is_kept_with_all_values(self, backend: Backend) -> None:
         # Nobody with this id exists: the account may be in another database.
         first = _entry(
@@ -48,8 +61,8 @@ class AdminAuditLogRepositoryContract:
 
 
 class TestPostgresAdminAuditLogRepository(OnPostgres, AdminAuditLogRepositoryContract):
-    pass
+    implementation = PostgresAdminAuditLogRepository
 
 
 class TestMongoAdminAuditLogRepository(OnMongo, AdminAuditLogRepositoryContract):
-    pass
+    implementation = MongoAdminAuditLogRepository

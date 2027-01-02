@@ -10,8 +10,12 @@ from uuid import uuid4
 import pytest
 
 from app.domain.ingestion import DocumentNotFoundError, DocumentStatus
+from app.domain.ingestion.repository import IDocumentRepository
 from app.domain.processing import TabularColumnProfile
+from app.infrastructure.db.mongo.document_repository import MongoDocumentRepository
+from app.infrastructure.db.postgres.document_repository import PostgresDocumentRepository
 from tests.contract.backends import ORG, OTHER_ORG, Backend, OnMongo, OnPostgres
+from tests.contract.framework import Contract
 
 SCHEMA: dict[str, Any] = {
     "tables": [
@@ -31,7 +35,13 @@ SCHEMA: dict[str, Any] = {
 }
 
 
-class DocumentRepositoryContract:
+class DocumentRepositoryContract(Contract):
+    interface = IDocumentRepository
+
+    @pytest.fixture
+    def subject(self, backend: Backend) -> IDocumentRepository:
+        return backend.documents
+
     async def test_create_round_trip(self, backend: Backend) -> None:
         uploader = await backend.create_user()
 
@@ -184,8 +194,8 @@ class DocumentRepositoryContract:
 
 
 class TestPostgresDocumentRepository(OnPostgres, DocumentRepositoryContract):
-    pass
+    implementation = PostgresDocumentRepository
 
 
 class TestMongoDocumentRepository(OnMongo, DocumentRepositoryContract):
-    pass
+    implementation = MongoDocumentRepository

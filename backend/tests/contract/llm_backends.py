@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 from pydantic import SecretStr
 
+from app.domain.billing.metering import MeteredLLMProvider
 from app.domain.generation import ILLMProvider
 from app.infrastructure.llm.anthropic_provider import AnthropicProvider
 from app.infrastructure.llm.azure_openai_provider import AzureOpenAIProvider
@@ -205,6 +206,17 @@ class FakeAzureOpenAI(FakeOpenAI):
             MAX_TOKENS,
             httpx.AsyncClient(transport=transport),
         )
+
+
+class FakeMeteredOpenAI(FakeOpenAI):
+    """OpenAI behind the decorator that counts tokens, which is how chat uses a provider."""
+
+    def build(self, model: str, transport: httpx.MockTransport) -> ILLMProvider:
+        return MeteredLLMProvider(super().build(model, transport), self._count)
+
+    @staticmethod
+    async def _count(tokens: int) -> None:
+        """Discard the number. That it is right is tested in `test_metering.py`."""
 
 
 class FakeAnthropic(FakeLLMApi):

@@ -23,6 +23,10 @@ from app.domain.billing import (
     WebhookVerificationError,
 )
 from app.infrastructure.payment import http_api
+from app.infrastructure.payment.paypal_provider import PayPalProvider
+from app.infrastructure.payment.razorpay_provider import RazorpayProvider
+from app.infrastructure.payment.stripe_provider import StripeProvider
+from tests.contract.framework import Contract
 from tests.contract.payment_backends import (
     MONTH,
     NOW,
@@ -67,12 +71,17 @@ CALLS = [
 ]
 
 
-class PaymentProviderContract:
+class PaymentProviderContract(Contract):
+    interface = IPaymentProvider
     api_class: type[FakePaymentApi]
 
     @pytest.fixture
     def api(self) -> FakePaymentApi:
         return self.api_class()
+
+    @pytest.fixture
+    def subject(self, api: FakePaymentApi) -> IPaymentProvider:
+        return api.provider()
 
     @pytest.fixture
     async def subscription_id(self, api: FakePaymentApi) -> str:
@@ -307,12 +316,15 @@ class PaymentProviderContract:
 
 
 class TestStripeProvider(PaymentProviderContract):
+    implementation = StripeProvider
     api_class = FakeStripe
 
 
 class TestRazorpayProvider(PaymentProviderContract):
+    implementation = RazorpayProvider
     api_class = FakeRazorpay
 
 
 class TestPayPalProvider(PaymentProviderContract):
+    implementation = PayPalProvider
     api_class = FakePayPal

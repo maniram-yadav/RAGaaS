@@ -1,8 +1,10 @@
-"""`RedisTokenUsage` and `RedisUploadLock` against a real Redis (STORY-056)."""
+"""`RedisTokenUsage` and `RedisUploadLock` against a real Redis (STORY-056).
+
+More tests of both are in `tests/contract/test_quotas.py`.
+"""
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -13,7 +15,7 @@ import redis.asyncio as redis
 from app.domain.billing import QuotaCheckError
 from app.infrastructure.quota.redis_quota import RedisTokenUsage, RedisUploadLock
 
-JANUARY, FEBRUARY = datetime(2027, 1, 1, tzinfo=UTC), datetime(2027, 2, 1, tzinfo=UTC)
+JANUARY = datetime(2027, 1, 1, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -29,21 +31,6 @@ async def redis_client(redis_url: str) -> AsyncIterator[redis.Redis]:
 @pytest.fixture
 def org_id() -> str:
     return f"org-{uuid4()}"
-
-
-async def test_counting(redis_client: redis.Redis, org_id: str) -> None:
-    usage = RedisTokenUsage(redis_client)
-    assert await usage.get(org_id, JANUARY) is None
-    await usage.add(org_id, JANUARY, 5)
-    assert await usage.get(org_id, JANUARY) is None  # Not started.
-
-    assert await usage.start(org_id, JANUARY, 100) == 100
-    await asyncio.gather(*(usage.add(org_id, JANUARY, 2) for _ in range(50)))
-
-    assert await usage.start(org_id, JANUARY, 7) == 200  # Started only once.
-    assert await usage.get(org_id, JANUARY) == 200
-    assert await usage.get(org_id, FEBRUARY) is None
-    assert await usage.get("another-org", JANUARY) is None
 
 
 async def test_a_count_outlives_its_month_but_not_by_much(
@@ -71,16 +58,6 @@ async def test_the_lock_is_exclusive_per_organization(
                 raise AssertionError("Two holders")
 
     async with other_process.hold(org_id):  # Released.
-        pass
-
-
-async def test_the_lock_is_released_after_an_error(redis_client: redis.Redis, org_id: str) -> None:
-    lock = RedisUploadLock(redis_client, wait=0.1)
-    with pytest.raises(ZeroDivisionError):
-        async with lock.hold(org_id):
-            raise ZeroDivisionError
-
-    async with lock.hold(org_id):
         pass
 
 

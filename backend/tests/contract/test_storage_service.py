@@ -8,10 +8,21 @@ import pytest
 
 from app.domain.storage.errors import StorageObjectNotFoundError
 from app.domain.storage.service import IStorageService
+from app.infrastructure.storage.azure import AzureBlobStorage
+from app.infrastructure.storage.gcs import GcsStorage
+from app.infrastructure.storage.local import LocalFsStorage
+from app.infrastructure.storage.s3 import S3Storage
+from tests.contract.framework import Contract
 from tests.contract.storage_backends import OnAzure, OnGcs, OnLocalFs, OnS3
 
 
-class StorageServiceContract:
+class StorageServiceContract(Contract):
+    interface = IStorageService
+
+    @pytest.fixture
+    def subject(self, storage: IStorageService) -> IStorageService:
+        return storage
+
     @pytest.mark.parametrize(
         "content",
         [b"hello", b"", bytes(range(256)), b"line\r\nline\n", b"x" * (9 * 1024 * 1024)],
@@ -83,16 +94,16 @@ class StorageServiceContract:
 
 
 class TestLocalFsStorage(OnLocalFs, StorageServiceContract):
-    pass
+    implementation = LocalFsStorage
 
 
 class TestS3Storage(OnS3, StorageServiceContract):
-    pass
+    implementation = S3Storage
 
 
 class TestGcsStorage(OnGcs, StorageServiceContract):
-    pass
+    implementation = GcsStorage
 
 
 class TestAzureBlobStorage(OnAzure, StorageServiceContract):
-    pass
+    implementation = AzureBlobStorage

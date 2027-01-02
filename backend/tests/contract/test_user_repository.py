@@ -9,7 +9,11 @@ import pytest
 
 from app.domain.users.entities import Role, User
 from app.domain.users.errors import UserAlreadyExistsError, UserNotFoundError
+from app.domain.users.repository import IUserRepository
+from app.infrastructure.db.mongo.user_repository import MongoUserRepository
+from app.infrastructure.db.postgres.user_repository import PostgresUserRepository
 from tests.contract.backends import Backend, OnMongo, OnPostgres
+from tests.contract.framework import Contract
 
 
 def _user(**overrides: object) -> User:
@@ -22,7 +26,13 @@ def _user(**overrides: object) -> User:
     return User(**values)  # type: ignore[arg-type]
 
 
-class UserRepositoryContract:
+class UserRepositoryContract(Contract):
+    interface = IUserRepository
+
+    @pytest.fixture
+    def subject(self, backend: Backend) -> IUserRepository:
+        return backend.users
+
     async def test_create_round_trip(self, backend: Backend) -> None:
         user = _user(name="$name", role=Role.OWNER, org_id="org-1")
 
@@ -113,8 +123,8 @@ class UserRepositoryContract:
 
 
 class TestPostgresUserRepository(OnPostgres, UserRepositoryContract):
-    pass
+    implementation = PostgresUserRepository
 
 
 class TestMongoUserRepository(OnMongo, UserRepositoryContract):
-    pass
+    implementation = MongoUserRepository

@@ -6,10 +6,15 @@ import asyncio
 from dataclasses import replace
 from uuid import UUID, uuid4
 
-from app.domain.billing import Plan, PlanInterval
+import pytest
+
+from app.domain.billing import IPlanRepository, Plan, PlanInterval
 from app.domain.billing.default_plans import DEFAULT_PLANS
+from app.infrastructure.db.mongo.plan_repository import MongoPlanRepository
+from app.infrastructure.db.postgres.plan_repository import PostgresPlanRepository
 from app.maintenance.seed_plans import seed
 from tests.contract.backends import Backend, OnMongo, OnPostgres
+from tests.contract.framework import Contract
 
 
 def _plan(**overrides: object) -> Plan:
@@ -30,7 +35,13 @@ async def _stored(backend: Backend, *ids: UUID) -> list[Plan]:
     return [plan for plan in await backend.plans.list_all() if plan.id in ids]
 
 
-class PlanRepositoryContract:
+class PlanRepositoryContract(Contract):
+    interface = IPlanRepository
+
+    @pytest.fixture
+    def subject(self, backend: Backend) -> IPlanRepository:
+        return backend.plans
+
     async def test_a_plan_is_kept_with_all_values(self, backend: Backend) -> None:
         plan = _plan(name="$name é")
 
@@ -91,8 +102,8 @@ class PlanRepositoryContract:
 
 
 class TestPostgresPlanRepository(OnPostgres, PlanRepositoryContract):
-    pass
+    implementation = PostgresPlanRepository
 
 
 class TestMongoPlanRepository(OnMongo, PlanRepositoryContract):
-    pass
+    implementation = MongoPlanRepository

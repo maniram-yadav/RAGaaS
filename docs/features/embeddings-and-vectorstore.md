@@ -97,8 +97,11 @@ pytest tests/integration/vectorstore -q
 - `tests/unit/domain/processing/test_vector_store.py` — the domain contract.
 - `tests/unit/infrastructure/vectorstore/test_qdrant.py` — the real client over a mocked HTTP transport:
   batching, no partial write on a bad vector, creation race, `org_id` always sent, error translation.
-- `tests/integration/vectorstore/test_qdrant_vector_store.py` — live Qdrant: round trip, filtering on every
+- `tests/contract/test_vector_store.py` — the contract of `IVectorStore` on a live Qdrant: round trip, filtering on every
   metadata field, tenant isolation for search and delete, overwriting, dimension mismatch, empty store.
+- `tests/contract/test_embedding_provider.py` — the contract of `IEmbeddingProvider`.
+- `tests/integration/vectorstore/test_qdrant_vector_store.py` — live Qdrant: cosine scores, and the store built by the
+  factory.
 
 ## Story references
 

@@ -13,12 +13,16 @@ import pytest
 from app.domain.billing import (
     Invoice,
     InvoiceStatus,
+    ISubscriptionRepository,
     Subscription,
     SubscriptionNotFoundError,
     SubscriptionOwnerError,
     SubscriptionStatus,
 )
+from app.infrastructure.db.mongo.subscription_repository import MongoSubscriptionRepository
+from app.infrastructure.db.postgres.subscription_repository import PostgresSubscriptionRepository
 from tests.contract.backends import Backend, OnMongo, OnPostgres
+from tests.contract.framework import Contract
 
 T0 = datetime(2026, 5, 1, 12, 30, 15, tzinfo=UTC)
 SECOND = timedelta(seconds=1)
@@ -39,7 +43,13 @@ async def _subscription(backend: Backend, **overrides: object) -> Subscription:
     return Subscription(**values)  # type: ignore[arg-type]
 
 
-class SubscriptionRepositoryContract:
+class SubscriptionRepositoryContract(Contract):
+    interface = ISubscriptionRepository
+
+    @pytest.fixture
+    def subject(self, backend: Backend) -> ISubscriptionRepository:
+        return backend.subscriptions
+
     async def test_a_subscription_is_kept_with_all_values(self, backend: Backend) -> None:
         given = await _subscription(
             backend, org_id=f"$org {uuid4()}", provider="$p", provider_subscription_id=f"${uuid4()}"
@@ -284,8 +294,8 @@ class SubscriptionRepositoryContract:
 
 
 class TestPostgresSubscriptionRepository(OnPostgres, SubscriptionRepositoryContract):
-    pass
+    implementation = PostgresSubscriptionRepository
 
 
 class TestMongoSubscriptionRepository(OnMongo, SubscriptionRepositoryContract):
-    pass
+    implementation = MongoSubscriptionRepository

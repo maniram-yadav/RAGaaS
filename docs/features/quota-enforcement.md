@@ -93,7 +93,7 @@ From `backend/`; the last three need Docker:
 - `pytest tests/integration/billing/test_quotas.py -q` — real requests on Postgres and MongoDB with a real Redis: both quotas
   used up, simultaneous uploads, a subscription that starts and ends, a lost count, and Redis unavailable. The LLM,
   embeddings, vector store, moderation and PII masking are fakes.
-- `pytest tests/integration/billing/test_redis_quota.py -q` — the count and the lock.
+- `pytest tests/integration/billing/test_redis_quota.py tests/contract/test_quotas.py -q` — the count and the lock.
 - `pytest tests/integration/chat/test_chat_stream.py -q` — also that an answer cut off by a real disconnect is counted.
 
 The two repository methods are in the [contract tests](mongodb-backend.md).

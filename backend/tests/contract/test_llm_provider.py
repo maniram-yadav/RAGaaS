@@ -8,12 +8,18 @@ from collections.abc import Callable
 import pytest
 from markdown_it import MarkdownIt
 
+from app.domain.billing.metering import MeteredLLMProvider
 from app.domain.generation import (
     ILLMProvider,
     LLMProviderError,
     LLMResponse,
     MarkdownOutputParser,
 )
+from app.infrastructure.llm.anthropic_provider import AnthropicProvider
+from app.infrastructure.llm.azure_openai_provider import AzureOpenAIProvider
+from app.infrastructure.llm.ollama_provider import OllamaProvider
+from app.infrastructure.llm.openai_provider import OpenAIProvider
+from tests.contract.framework import Contract
 from tests.contract.llm_backends import (
     MAX_TOKENS,
     MODEL,
@@ -25,6 +31,7 @@ from tests.contract.llm_backends import (
     FakeAnthropic,
     FakeAzureOpenAI,
     FakeLLMApi,
+    FakeMeteredOpenAI,
     FakeOllama,
     FakeOpenAI,
     SentRequest,
@@ -56,12 +63,17 @@ both_methods = pytest.mark.parametrize("call", [_generate, _stream], ids=["gener
 Call = Callable[..., "object"]
 
 
-class LLMProviderContract:
+class LLMProviderContract(Contract):
+    interface = ILLMProvider
     api_class: type[FakeLLMApi]
 
     @pytest.fixture
     def api(self) -> FakeLLMApi:
         return self.api_class()
+
+    @pytest.fixture
+    def subject(self, api: FakeLLMApi) -> ILLMProvider:
+        return api.provider()
 
     @pytest.fixture(autouse=True)
     def _retry_immediately(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -208,16 +220,27 @@ def _assert_leaks_nothing(error: LLMProviderError) -> None:
 
 
 class TestOpenAIProvider(LLMProviderContract):
+    implementation = OpenAIProvider
     api_class = FakeOpenAI
 
 
 class TestAzureOpenAIProvider(LLMProviderContract):
+    implementation = AzureOpenAIProvider
     api_class = FakeAzureOpenAI
 
 
 class TestAnthropicProvider(LLMProviderContract):
+    implementation = AnthropicProvider
     api_class = FakeAnthropic
 
 
 class TestOllamaProvider(LLMProviderContract):
+    implementation = OllamaProvider
     api_class = FakeOllama
+
+
+class TestMeteredLLMProvider(LLMProviderContract):
+    """The decorator must not change what the provider inside of it does."""
+
+    implementation = MeteredLLMProvider
+    api_class = FakeMeteredOpenAI
