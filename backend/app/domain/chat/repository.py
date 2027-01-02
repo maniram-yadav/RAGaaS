@@ -9,6 +9,7 @@ conversation private to its owner have to check `Conversation.user_id`.
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from datetime import datetime
 from uuid import UUID
 
 from app.domain.chat.entities import Conversation, ConversationHistory, Message
@@ -49,6 +50,13 @@ class IConversationRepository(ABC):
     @abstractmethod
     async def list_conversations(self, org_id: str, user_id: UUID) -> list[Conversation]:
         """Return the user's conversations in `org_id`, last active first."""
+
+    @abstractmethod
+    async def tokens_used_since(self, org_id: str, since: datetime) -> int:
+        """Return the sum of `Message.tokens_used` of all users' messages from `since` on.
+
+        Deleted conversations are missing from it.
+        """
 
     @abstractmethod
     async def delete_conversation(self, org_id: str, conversation_id: UUID) -> None:

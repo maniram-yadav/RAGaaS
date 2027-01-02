@@ -25,6 +25,7 @@ def test_idocumentrepository_declares_exactly_the_specified_methods() -> None:
         "create",
         "get_by_id",
         "list_by_org",
+        "count_by_org",
         "update_status",
         "update_schema",
         "delete",

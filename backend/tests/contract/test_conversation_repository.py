@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -154,6 +154,25 @@ class ConversationRepositoryContract:
         await _create(backend, user_id, OTHER_ORG)
 
         assert await backend.conversations.list_conversations(ORG, user_id) == [conversation]
+
+    async def test_tokens_used_since_sums_the_orgs_messages(self, backend: Backend) -> None:
+        org_id, answer = f"org-{uuid4()}", {"role": MessageRole.ASSISTANT}
+        users = [await backend.create_user(), await backend.create_user()]
+        mine, colleagues = [await _create(backend, user, org_id) for user in users]
+        others = await _create(backend, users[0], OTHER_ORG)
+        add = backend.conversations.add_message
+        early = await add(org_id, _message(mine, tokens_used=1_000, **answer))
+        await asyncio.sleep(0.005)
+        since = (await add(org_id, _message(mine))).created_at  # Has no tokens.
+        await add(org_id, _message(mine, tokens_used=30, **answer))
+        await add(org_id, _message(colleagues, tokens_used=4, **answer))
+        await add(OTHER_ORG, _message(others, tokens_used=500, **answer))
+
+        used = backend.conversations.tokens_used_since
+        assert await used(org_id, since) == 34
+        assert await used(org_id, early.created_at) == 1_034
+        assert await used(org_id, datetime.now(UTC) + timedelta(days=1)) == 0
+        assert await used("no-such-org", LONG_AGO) == 0
 
     async def test_delete_removes_the_conversation_and_only_its_messages(
         self, backend: Backend, conversation: Conversation, user_id: UUID

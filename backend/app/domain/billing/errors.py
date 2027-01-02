@@ -86,3 +86,14 @@ class UnknownPaymentProviderError(Exception):
 
 class WebhookNotApplicableError(Exception):
     """A genuine event can't be stored yet, so the provider has to send it again."""
+
+
+class QuotaExceededError(Exception):
+    """The organization's plan doesn't allow this now.
+
+    The message is for the user, and says what they can do.
+    """
+
+
+class QuotaCheckError(Exception):
+    """It can't be determined whether a quota is used up. The message is safe to log."""

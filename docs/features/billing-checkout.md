@@ -5,7 +5,8 @@
 The endpoints with which an organization buys a plan and cancels it, and the one that takes the payment provider's
 reports. Implements the `/api/billing/*` routes of plan §7 and the webhook handling of §4.8. Connects the
 [payment providers](payment-providers.md) with the [stored subscriptions and invoices](subscriptions-and-invoices.md).
-Plan quotas aren't enforced yet (STORY-056), and there are no pages for this yet (STORY-058).
+The plan's [quotas](quota-enforcement.md) apply as soon as the webhook is stored. There are no pages for this yet
+(STORY-058).
 
 ## Interfaces / contracts
 

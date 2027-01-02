@@ -28,6 +28,7 @@ from app.api.documents import (
     get_document_repository,
     get_storage_service,
 )
+from app.api.quotas import get_quota_service
 from app.core.config import ConfigService, get_config_service
 from app.core.settings import Settings, get_settings
 from app.domain.ingestion.entities import DocumentStatus
@@ -43,6 +44,7 @@ from tests.fakes import (
     InMemoryTabularProfileRepository,
     InMemoryTabularStore,
     InMemoryVectorStore,
+    no_quotas,
 )
 
 FIXTURES_DIR = (
@@ -88,6 +90,7 @@ async def client(
             get_config_service: lambda: config_service,
             get_document_repository: lambda: repository,
             get_storage_service: lambda: LocalFsStorage(tmp_path),
+            get_quota_service: no_quotas,
         }
     )
     try:

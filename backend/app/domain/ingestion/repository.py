@@ -40,6 +40,10 @@ class IDocumentRepository(ABC):
         """
 
     @abstractmethod
+    async def count_by_org(self, org_id: str) -> int:
+        """Return how many documents `list_by_org` would return, without loading them."""
+
+    @abstractmethod
     async def update_status(
         self, document_id: UUID, status: DocumentStatus, error_reason: str | None = None
     ) -> Document:

@@ -26,5 +26,6 @@ class Plan:
     #: ISO 4217 code in upper case, e.g. `USD`.
     currency: str
     interval: PlanInterval
-    #: Limit per quota: `max_docs`, `max_tokens_per_month` and `max_seats`.
+    #: Limit per quota: `max_docs`, `max_tokens_per_month` and `max_seats`. One that is
+    #: missing is unlimited. Seats aren't enforced: nothing adds members to an organization.
     quotas_json: dict[str, int]

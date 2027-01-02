@@ -21,6 +21,7 @@ from httpx import ASGITransport, AsyncClient, Response
 
 from app.api.chat import get_conversation_repository, get_pii_masking_handler
 from app.api.deps import get_current_user, get_rate_limiter
+from app.api.quotas import get_quota_service
 from app.core.config import ConfigService, get_config_service
 from app.core.embedding_provider_factory import get_embedding_provider_factory
 from app.core.llm_provider_factory import get_llm_provider_factory
@@ -46,6 +47,7 @@ from tests.fakes import (
     InMemoryConversationRepository,
     InMemoryRepositories,
     RoutedChatLLM,
+    no_quotas,
     parse_events,
 )
 
@@ -119,6 +121,7 @@ async def client(
             get_moderation_provider_factory: _factory(moderation),
             get_rate_limiter: lambda: limiter,
             get_pii_masking_handler: EmailMaskingHandler,
+            get_quota_service: no_quotas,
         }
     )
     try:

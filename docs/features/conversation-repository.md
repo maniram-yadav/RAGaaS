@@ -24,6 +24,7 @@ In `app.domain.chat`:
   - `add_message(org_id, message)` — also sets the conversation's `updated_at`.
   - `get_conversation(org_id, conversation_id)` — a `ConversationHistory`, or `None`.
   - `list_conversations(org_id, user_id)` — last active first, without messages, not paginated.
+  - `tokens_used_since(org_id, since)` — the sum over the messages of all users, for [quotas](quota-enforcement.md).
   - `delete_conversation(org_id, conversation_id)` — also deletes the messages.
 - `ConversationNotFoundError` — raised by `add_message` and `delete_conversation`.
 
@@ -64,3 +65,4 @@ From `backend/`:
 - STORY-022 — everything above, except:
 - STORY-023 — registration with `RepositoryFactory`.
 - STORY-045 — the MongoDB implementation and the contract tests of both, see [mongodb-backend.md](mongodb-backend.md).
+- STORY-056 — `IConversationRepository.tokens_used_since`.

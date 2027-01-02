@@ -12,6 +12,7 @@ import logging
 from collections.abc import AsyncGenerator
 from contextlib import aclosing
 from datetime import datetime
+from functools import partial
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -21,6 +22,7 @@ from pydantic import BaseModel, StringConstraints
 from starlette.types import Send
 
 from app.api.deps import get_current_user, get_rate_limiter, org_id_for
+from app.api.quotas import get_quota_service, quota_check_failed
 from app.core.config import ConfigService, get_config_service
 from app.core.embedding_provider_factory import (
     EmbeddingProviderFactory,
@@ -33,6 +35,13 @@ from app.core.moderation_provider_factory import (
 )
 from app.core.repository_factory import RepositoryFactory, get_repository_factory
 from app.core.vector_store_factory import VectorStoreFactory, get_vector_store_factory
+from app.domain.billing import (
+    QUOTA_EXCEEDED,
+    MeteredLLMProvider,
+    QuotaCheckError,
+    QuotaService,
+    TokenQuotaHandler,
+)
 from app.domain.chat import (
     AnswerGenerationError,
     AnswerStream,
@@ -187,7 +196,7 @@ class AnswerFailedResponse(BaseModel):
 
 
 class MessageRejectedResponse(BaseModel):
-    """Body of a 400 or 429: the safety pipeline refused the message.
+    """Body of a 400, 402 or 429: the safety pipeline refused the message.
 
     `detail` is for the user, and `code` a stable name such as `prompt_injection`.
     """
@@ -219,16 +228,22 @@ def _not_configured(exc: Exception) -> HTTPException:
 
 async def get_llm_provider(
     llm_provider_factory: LLMProviderFactory = Depends(get_llm_provider_factory),
+    current_user: User = Depends(get_current_user),
+    quotas: QuotaService = Depends(get_quota_service),
 ) -> ILLMProvider:
     """Resolve the active `ILLMProvider`, once for everything in a request that needs it.
+
+    Everything must use this one: its calls count towards the token quota of the
+    user's organization.
 
     Raises:
         fastapi.HTTPException: 503 if it has no credentials.
     """
     try:
-        return await llm_provider_factory.get()
+        provider = await llm_provider_factory.get()
     except LLMProviderError as exc:
         raise _not_configured(exc) from exc
+    return MeteredLLMProvider(provider, partial(quotas.add_tokens, org_id_for(current_user)))
 
 
 async def get_generation_chain_builder(
@@ -292,13 +307,15 @@ async def get_safety_pipeline(
         get_moderation_provider_factory
     ),
     rate_limiter: IRateLimiter = Depends(get_rate_limiter),
+    quotas: QuotaService = Depends(get_quota_service),
     llm_provider: ILLMProvider = Depends(get_llm_provider),
     config_service: ConfigService = Depends(get_config_service),
 ) -> SafetyPipelineRunner:
     """Set up every check of an inbound message, in the order of plan §4.6.
 
     The order matters for security: whatever sends the text elsewhere, which is
-    moderation and the LLM, comes after PII masking.
+    moderation and the LLM, comes after PII masking. The token quota comes before
+    the first use of the LLM, and after the rate limit, which also protects its check.
 
     Raises:
         fastapi.HTTPException: 503 if the moderation provider has no credentials.
@@ -320,6 +337,7 @@ async def get_safety_pipeline(
             PromptInjectionHandler(),
             ContentModerationHandler(moderation_provider),
             RateLimitHandler(rate_limiter),
+            TokenQuotaHandler(quotas),
             IntentClassificationHandler(
                 [RuleIntentClassifier(), LLMIntentClassifier(llm_provider)]
             ),
@@ -356,7 +374,10 @@ def _not_found() -> HTTPException:
 
 #: By rejection code. The others, also those of handlers added later, are a 400: the
 #: message itself is the problem, and sending it again doesn't help.
-_REJECTION_STATUSES = {"rate_limited": status.HTTP_429_TOO_MANY_REQUESTS}
+_REJECTION_STATUSES = {
+    "rate_limited": status.HTTP_429_TOO_MANY_REQUESTS,
+    QUOTA_EXCEEDED: status.HTTP_402_PAYMENT_REQUIRED,
+}
 
 
 def _rejected(rejection: Rejection) -> JSONResponse:
@@ -386,6 +407,8 @@ async def _answer(
         return _rejected(exc.rejection)
     except (ModerationProviderError, RateLimiterError) as exc:
         raise _check_failed(exc) from exc
+    except QuotaCheckError as exc:
+        raise quota_check_failed(exc) from exc
     except AnswerGenerationError as exc:
         body = AnswerFailedResponse.for_conversation(exc.conversation_id)
         return JSONResponse(body.model_dump(mode="json"), status.HTTP_502_BAD_GATEWAY)
@@ -458,11 +481,14 @@ async def _stream_answer(
         return _rejected(exc.rejection)
     except (ModerationProviderError, RateLimiterError) as exc:
         raise _check_failed(exc) from exc
+    except QuotaCheckError as exc:
+        raise quota_check_failed(exc) from exc
     return _EventStreamResponse(_events(stream))
 
 
 _REJECTION_RESPONSES: dict[int | str, dict[str, Any]] = {
     status.HTTP_400_BAD_REQUEST: {"model": MessageRejectedResponse},
+    status.HTTP_402_PAYMENT_REQUIRED: {"model": MessageRejectedResponse},
     status.HTTP_429_TOO_MANY_REQUESTS: {"model": MessageRejectedResponse},
 }
 _ANSWER_RESPONSES: dict[int | str, dict[str, Any]] = {

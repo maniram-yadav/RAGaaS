@@ -32,6 +32,7 @@ from testcontainers.qdrant import QdrantContainer
 
 from app.api.deps import get_current_user
 from app.api.documents import get_document_repository, get_storage_service
+from app.api.quotas import get_quota_service
 from app.core.config import ConfigService, get_config_service
 from app.core.repository_factory import RepositoryFactory
 from app.core.settings import get_settings
@@ -70,7 +71,7 @@ from app.main import app
 from app.workers import celery_app as celery_app_module
 from app.workers import ingestion_tasks, tabular_tasks
 from app.workers.async_bridge import run_async
-from tests.fakes import ColumnDescribingLLM, FakeEmbeddingProvider
+from tests.fakes import ColumnDescribingLLM, FakeEmbeddingProvider, no_quotas
 
 FIXTURES_DIR = (
     Path(__file__).parents[2] / "unit" / "domain" / "ingestion" / "loaders" / "fixtures"
@@ -216,6 +217,9 @@ async def client(
             get_config_service: lambda: config_service,
             get_document_repository: lambda: repository,
             get_storage_service: lambda: LocalFsStorage(tmp_path),
+            # The real one would share the worker's database connections, which belong to
+            # another event loop. Quotas are tested in `tests/integration/billing`.
+            get_quota_service: no_quotas,
         }
     )
     try:

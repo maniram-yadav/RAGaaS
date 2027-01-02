@@ -16,7 +16,8 @@ the background task it queued (STORY-015, see [chunking-pipeline.md](chunking-pi
   `IStorageService`/`IDocumentRepository`/`IVectorStore` (resolved via `StorageFactory`/`RepositoryFactory`/
   `VectorStoreFactory`) and `ConfigService` — never a concrete implementation (Dependency Inversion).
   - `POST /upload` — multipart upload; 201 with a `DocumentResponse` on success, `415` for a
-    disallowed/mismatched file type, `413` for an oversized file. Queues `process_document`; if the broker
+    disallowed/mismatched file type, `413` for an oversized file, `402` if the plan's
+    [document quota](quota-enforcement.md) is used up. Queues `process_document`; if the broker
     is unreachable the document is returned with status `failed`.
   - `GET ""` — lists documents scoped to the caller's org.
   - `GET /{document_id}` — 404s (never leaking existence) for a document outside the caller's org.
@@ -113,3 +114,4 @@ pytest tests/integration -q   # requires Docker (testcontainers spins up postgre
   `validate_upload`, and the `IDocumentRepository` half of `RepositoryFactory`. Later fixed, outside the backlog, to
   delete vectors too; the cleanup command came with that fix.
 - STORY-015 — enqueues background processing after a successful upload.
+- STORY-056 — the `402` if the document quota is used up.

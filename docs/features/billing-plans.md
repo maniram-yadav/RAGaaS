@@ -3,8 +3,8 @@
 ## Overview
 
 The plans a customer can choose from, with their price and quotas, stored in the database and readable by anybody
-through `GET /api/plans`. Implements the `Plan` entity of plan §4.8 and §6 and its route in §7. Nothing enforces the
-quotas yet (STORY-056). Buying one is described in [checkout](billing-checkout.md).
+through `GET /api/plans`. Implements the `Plan` entity of plan §4.8 and §6 and its route in §7. [Quota
+enforcement](quota-enforcement.md) applies the quotas. Buying one is described in [checkout](billing-checkout.md).
 
 ## Interfaces / contracts
 
@@ -31,7 +31,7 @@ python -m app.maintenance.seed_plans --backend mongo   # a certain one
 ```
 
 - Run it after the migrations, and for the other database **before** switching `db.active`: switching copies no data, so
-  without it `GET /api/plans` returns an empty list.
+  without it `GET /api/plans` returns an empty list, and no quotas are enforced.
 - It can be repeated, and never changes a stored plan. A default plan that was deleted is added again.
 - The ids are fixed, so a plan has the same id in both databases.
 

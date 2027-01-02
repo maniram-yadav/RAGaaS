@@ -15,18 +15,26 @@ def test_iconversationrepository_cannot_be_instantiated_directly() -> None:
         IConversationRepository()  # type: ignore[abstract]
 
 
-def test_iconversationrepository_declares_the_five_methods() -> None:
+def test_iconversationrepository_declares_the_six_methods() -> None:
     assert IConversationRepository.__abstractmethods__ == {
         "create_conversation",
         "add_message",
         "get_conversation",
         "list_conversations",
+        "tokens_used_since",
         "delete_conversation",
     }
 
 
 @pytest.mark.parametrize(
-    "method", ["add_message", "get_conversation", "list_conversations", "delete_conversation"]
+    "method",
+    [
+        "add_message",
+        "get_conversation",
+        "list_conversations",
+        "tokens_used_since",
+        "delete_conversation",
+    ],
 )
 def test_org_id_is_a_required_argument(method: str) -> None:
     parameter = inspect.signature(getattr(IConversationRepository, method)).parameters["org_id"]

@@ -18,6 +18,7 @@ from httpx import ASGITransport, AsyncClient
 
 from app.api.chat import get_conversation_repository, get_pii_masking_handler
 from app.api.deps import get_current_user, get_rate_limiter
+from app.api.quotas import get_quota_service
 from app.core.config import ConfigService, get_config_service
 from app.core.embedding_provider_factory import get_embedding_provider_factory
 from app.core.llm_provider_factory import get_llm_provider_factory
@@ -36,6 +37,7 @@ from tests.fakes import (
     FakeRateLimiter,
     InMemoryConversationRepository,
     InMemoryRepositories,
+    no_quotas,
 )
 
 CHUNK = DocumentChunk(uuid4(), "org-1", 0, "Revenue grew 12%.", "report.pdf", page=3)
@@ -87,6 +89,7 @@ async def client(
             get_moderation_provider_factory: _factory(FakeModerationProvider()),
             get_rate_limiter: FakeRateLimiter,
             get_pii_masking_handler: EmailMaskingHandler,
+            get_quota_service: no_quotas,
         }
     )
     _act_as(ALICE)

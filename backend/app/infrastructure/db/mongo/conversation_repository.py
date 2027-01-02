@@ -9,6 +9,7 @@ Messages have their own collection, because a MongoDB document is limited to
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -131,6 +132,31 @@ class MongoConversationRepository(IConversationRepository):
             {"org_id": org_id, "user_id": user_id, **_NOT_DELETING}
         ).sort([("updated_at", DESCENDING), ("_id", ASCENDING)])
         return [_to_conversation(record) async for record in records]
+
+    async def tokens_used_since(self, org_id: str, since: datetime) -> int:
+        conversations = await self._connection.collection(CONVERSATIONS)
+        recent = {"$gte": since}
+        totals = conversations.aggregate(
+            [
+                # A conversation's `updated_at` is never before its last message.
+                {"$match": {"org_id": org_id, "updated_at": recent}},
+                {
+                    "$lookup": {
+                        "from": MESSAGES,
+                        "localField": "_id",
+                        "foreignField": "conversation_id",
+                        "pipeline": [
+                            {"$match": {"created_at": recent}},
+                            {"$project": {"tokens_used": 1}},
+                        ],
+                        "as": "message",
+                    }
+                },
+                {"$unwind": "$message"},
+                {"$group": {"_id": None, "tokens": {"$sum": "$message.tokens_used"}}},
+            ]
+        )
+        return sum([int(total["tokens"]) async for total in totals])
 
     async def delete_conversation(self, org_id: str, conversation_id: UUID) -> None:
         """Delete the messages, then the conversation.

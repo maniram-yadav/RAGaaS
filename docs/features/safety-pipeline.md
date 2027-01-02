@@ -5,7 +5,7 @@
 The framework for the checks an inbound chat message passes before retrieval and generation (plan §4.6): a
 Chain of Responsibility that runs handlers in order and stops at the first one that rejects the message. The
 handlers are, in this order: schema validation, sanitization, PII masking, prompt-injection screening, content
-moderation, rate limiting and intent classification. [Routing](#routing) then sends the message to what answers it, by
+moderation, rate limiting, the [token quota](quota-enforcement.md) and intent classification. [Routing](#routing) then sends the message to what answers it, by
 its intent. All four [chat routes](chat-endpoint.md), streaming or not, go through it: [In chat](#in-chat).
 
 ## Interfaces / contracts
@@ -290,7 +290,7 @@ Known limits:
   2023?" can be about a report or a spreadsheet, and "And last year?" about anything. So `qa_document` doesn't mean that
   no spreadsheet has the answer, and [routing](#routing) treats both question intents alike.
 - Messages in other languages always need the LLM.
-- The tokens of the LLM call are not reported anywhere, which STORY-056 has to consider.
+- The tokens of the LLM call count towards the [token quota](quota-enforcement.md), but not in `Message.tokens_used`.
 - A message can talk the LLM into a wrong intent. The worst result is one of the other four.
 
 ### Routing
@@ -345,8 +345,9 @@ Known limits:
 | Outcome | Status | Body |
 |---|---|---|
 | `rate_limited` | 429 | `{"detail", "code"}` |
+| `quota_exceeded` | 402 | `{"detail", "code"}` |
 | Any other rejection: `message_empty`, `message_too_long`, `message_malformed`, `prompt_injection`, `content_blocked` | 400 | `{"detail", "code"}` |
-| `ModerationProviderError` or `RateLimiterError` while checking | 503 | `{"detail"}`, asking to try again |
+| `ModerationProviderError`, `RateLimiterError` or `QuotaCheckError` while checking | 503 | `{"detail"}`, asking to try again |
 | No key for moderation, or the masking libraries can't be loaded | 503 | `{"detail": "Chat is not available"}` |
 | `PiiMaskingError`, or an invalid `safety.max_message_length` | 500 | |
 
@@ -437,3 +438,4 @@ elsewhere), so it is set in code. Defaults are in
 - STORY-043 — `MessageRouter`, `IntentHandler`, `RetrievalHandler`, `ChitchatHandler`, `BillingFaqHandler` and
   `UnsupportedHandler`.
 - STORY-044 — the pipeline and routing in the chat endpoints.
+- STORY-056 — `TokenQuotaHandler` in the pipeline of chat.

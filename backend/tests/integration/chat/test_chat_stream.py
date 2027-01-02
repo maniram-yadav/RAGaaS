@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from socket import socket
 from typing import Any
 from uuid import uuid4
@@ -19,7 +20,9 @@ import uvicorn
 from httpx import AsyncClient, Response
 
 from app.domain.generation import LLMProviderError
+from app.infrastructure.auth.redis_token_blacklist import get_redis_client
 from app.infrastructure.db.postgres.user_repository import PostgresUserRepository
+from app.infrastructure.quota.redis_quota import RedisTokenUsage
 from app.main import app
 from tests.fakes import StreamingLLM
 from tests.integration.chat.test_chat_flow import (  # noqa: F401 (fixture)
@@ -168,6 +171,32 @@ async def test_a_disconnect_stops_the_llm_and_stores_no_answer(
     assert not llm.completed
     messages = await _messages(server, headers, start["conversation_id"])
     assert [m["role"] for m in messages] == ["user"]
+
+
+async def test_an_answer_cut_off_by_a_disconnect_still_counts_its_tokens(
+    server: AsyncClient, user_repository: PostgresUserRepository, llm: StreamingLLM
+) -> None:
+    """STORY-056: otherwise the token quota could be avoided by hanging up in time."""
+    org_id = f"org-{uuid4()}"
+    headers = await _login(user_repository, org_id)
+    month = datetime.now(UTC).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    usage = RedisTokenUsage(get_redis_client())
+    await usage.start(org_id, month, 0)
+
+    async with server.stream("POST", URL, headers=headers, json={"message": QUESTION}) as response:
+        events = _events(response)
+        while (await anext(events))[0] != "delta":
+            pass
+        before = await usage.get(org_id, month) or 0  # Only the classification so far.
+    await asyncio.wait_for(llm.stopped.wait(), TIMEOUT)
+
+    for _ in range(200):  # It is counted after the response has ended.
+        after = await usage.get(org_id, month) or 0
+        if after > before:
+            break
+        await asyncio.sleep(0.05)
+    assert after > before
+    assert not llm.completed
 
 
 async def test_a_real_token_is_required(server: AsyncClient) -> None:

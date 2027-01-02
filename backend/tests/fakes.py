@@ -8,13 +8,24 @@ import json
 import math
 import operator
 import re
+from collections import defaultdict
 from collections.abc import AsyncGenerator, Callable, Collection, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
+from app.domain.billing import (
+    IPlanRepository,
+    ISubscriptionRepository,
+    ITokenUsage,
+    IUploadLock,
+    Plan,
+    QuotaService,
+    Subscription,
+)
 from app.domain.chat import (
     Conversation,
     ConversationHistory,
@@ -116,6 +127,9 @@ class InMemoryDocumentRepository(IDocumentRepository):
 
     async def list_by_org(self, org_id: str) -> list[Document]:
         return [d for d in self._documents.values() if d.org_id == org_id]
+
+    async def count_by_org(self, org_id: str) -> int:
+        return len(await self.list_by_org(org_id))
 
     async def update_status(
         self, document_id: UUID, status: DocumentStatus, error_reason: str | None = None
@@ -300,6 +314,15 @@ class InMemoryConversationRepository(IConversationRepository):
         ]
         return sorted(own, key=lambda c: c.updated_at, reverse=True)
 
+    async def tokens_used_since(self, org_id: str, since: datetime) -> int:
+        return sum(
+            message.tokens_used or 0
+            for conversation_id, messages in self.messages.items()
+            if self.conversations[conversation_id].org_id == org_id
+            for message in messages
+            if message.created_at >= since
+        )
+
     async def delete_conversation(self, org_id: str, conversation_id: UUID) -> None:
         if self._find(org_id, conversation_id) is None:
             raise ConversationNotFoundError(conversation_id)
@@ -308,6 +331,98 @@ class InMemoryConversationRepository(IConversationRepository):
     def _find(self, org_id: str, conversation_id: UUID) -> Conversation | None:
         conversation = self.conversations.get(conversation_id)
         return conversation if conversation and conversation.org_id == org_id else None
+
+
+class InMemoryPlanRepository(IPlanRepository):
+    """`IPlanRepository` with the plans in `stored`."""
+
+    def __init__(self, *plans: Plan) -> None:
+        self.stored = list(plans)
+
+    async def list_all(self) -> list[Plan]:
+        return sorted(self.stored, key=lambda plan: (plan.price_cents, plan.id))
+
+    async def get(self, plan_id: UUID) -> Plan | None:
+        return next((plan for plan in self.stored if plan.id == plan_id), None)
+
+    async def add_if_missing(self, plan: Plan) -> bool:
+        if await self.get(plan.id) is not None:
+            return False
+        self.stored.append(plan)
+        return True
+
+
+class InMemorySubscriptionRepository(ISubscriptionRepository):
+    """`ISubscriptionRepository` that only reads what is put in `stored`."""
+
+    def __init__(self, *subscriptions: Subscription) -> None:
+        self.stored = list(subscriptions)
+
+    async def list_by_org(self, org_id: str) -> list[Subscription]:
+        return [s for s in self.stored if s.org_id == org_id]
+
+    async def save(self, subscription: Subscription) -> Subscription:
+        raise NotImplementedError
+
+    async def get(self, org_id: str, subscription_id: UUID) -> Subscription | None:
+        raise NotImplementedError
+
+    async def get_by_provider_id(
+        self, provider: str, provider_subscription_id: str
+    ) -> Subscription | None:
+        raise NotImplementedError
+
+    async def delete(self, org_id: str, subscription_id: UUID) -> None:
+        raise NotImplementedError
+
+
+class InMemoryTokenUsage(ITokenUsage):
+    """`ITokenUsage` with the counts in `counts`. Raises `error` if it is set."""
+
+    def __init__(self) -> None:
+        self.counts: dict[tuple[str, datetime], int] = {}
+        self.error: Exception | None = None
+
+    def _check(self) -> None:
+        if self.error is not None:
+            raise self.error
+
+    async def get(self, org_id: str, month: datetime) -> int | None:
+        self._check()
+        return self.counts.get((org_id, month))
+
+    async def start(self, org_id: str, month: datetime, tokens: int) -> int:
+        self._check()
+        return self.counts.setdefault((org_id, month), tokens)
+
+    async def add(self, org_id: str, month: datetime, tokens: int) -> None:
+        self._check()
+        if (org_id, month) in self.counts:
+            self.counts[org_id, month] += tokens
+
+
+class InMemoryUploadLock(IUploadLock):
+    """`IUploadLock` within one event loop."""
+
+    def __init__(self) -> None:
+        self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
+
+    @asynccontextmanager
+    async def hold(self, org_id: str) -> AsyncGenerator[None, None]:
+        async with self._locks[org_id]:
+            yield
+
+
+def no_quotas() -> QuotaService:
+    """A `QuotaService` of a deployment without plans, which limits nothing."""
+    return QuotaService(
+        plans=InMemoryPlanRepository(),
+        subscriptions=InMemorySubscriptionRepository(),
+        documents=InMemoryDocumentRepository(),
+        conversations=InMemoryConversationRepository(),
+        token_usage=InMemoryTokenUsage(),
+        upload_lock=InMemoryUploadLock(),
+    )
 
 
 class FakeEmbeddingProvider(IEmbeddingProvider):

@@ -79,7 +79,7 @@ data: {"conversation_id": "7f0c...", "message": {"id": "...", "role": "assistant
 - Answers from spreadsheets have no `delta`, because their numbers are checked first.
 - `error` has the body of the non-streaming `502`. It covers every failure after the stream started, including
   retrieval and saving the answer. If the conversation was deleted meanwhile, retrying in it gives a `404`.
-- `400`, `401`, `404`, `422`, `429` and `503` are decided before the stream starts and are ordinary JSON responses.
+- `400`, `401`, `402`, `404`, `422`, `429` and `503` are decided before the stream starts and are ordinary JSON responses.
 - **Disconnecting** stops the LLM call and stores no answer; the question is kept. A disconnect after the model has
   finished may come too late to prevent storing the complete answer.
 - The routes are `POST`, so browsers must read them with `fetch`; `EventSource` can't send a body.
@@ -93,7 +93,7 @@ data: {"conversation_id": "7f0c...", "message": {"id": "...", "role": "assistant
 - **`tokens_used`** is the total the LLM provider reported for the answer, `null` if it reported none. The question's
   embedding is not counted, nor are calls that classify the intent, that fail or that work out which columns of a spreadsheet are meant.
 - **`latency_ms`** covers retrieval and generation, not the checks, building the providers or database writes.
-- **Refused messages:** `400`, or `429` over the rate limit, with `{"detail", "code"}`: a sentence for the user and a
+- **Refused messages:** `400`, `402` if the [token quota](quota-enforcement.md) is used up, or `429` over the rate limit, with `{"detail", "code"}`: a sentence for the user and a
   stable name such as `prompt_injection`. Nothing is stored. See [the table](safety-pipeline.md#in-chat).
 - **Masking:** personal data and secrets in a message are replaced before anything is stored or sent on, so the history
   can show `***MASKED***` where the user typed something else.
@@ -152,3 +152,4 @@ pytest tests/integration/chat -q
 - STORY-033A — `table` in `sources`.
 - STORY-024A — the streaming routes, `AnswerStream`, `ChatService.stream_message`.
 - STORY-044 — the safety pipeline and routing in all four message routes.
+- STORY-056 — the `402` if the token quota is used up.

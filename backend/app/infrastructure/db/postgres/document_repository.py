@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.repository_factory import register_document_repository
@@ -76,6 +76,11 @@ class PostgresDocumentRepository(IDocumentRepository):
                 .order_by(DocumentModel.created_at)
             )
             return [_to_entity(row) for row in result.scalars().all()]
+
+    async def count_by_org(self, org_id: str) -> int:
+        async with self._sessionmaker() as session:
+            statement = select(func.count(DocumentModel.id)).where(DocumentModel.org_id == org_id)
+            return await session.scalar(statement) or 0
 
     async def update_status(
         self, document_id: UUID, status: DocumentStatus, error_reason: str | None = None

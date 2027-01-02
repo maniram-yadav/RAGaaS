@@ -8,6 +8,8 @@ from app.domain.billing.errors import (
     PaymentProviderError,
     PlanNotForSaleError,
     PlanNotFoundError,
+    QuotaCheckError,
+    QuotaExceededError,
     SeveralSubscriptionsError,
     SubscriptionNotFoundError,
     SubscriptionOwnerError,
@@ -15,6 +17,7 @@ from app.domain.billing.errors import (
     WebhookNotApplicableError,
     WebhookVerificationError,
 )
+from app.domain.billing.metering import QUOTA_EXCEEDED, MeteredLLMProvider, TokenQuotaHandler
 from app.domain.billing.payments import (
     CheckoutSession,
     InvoiceStatus,
@@ -24,6 +27,7 @@ from app.domain.billing.payments import (
     SubscriptionStatus,
     WebhookEvent,
 )
+from app.domain.billing.quotas import ITokenUsage, IUploadLock, QuotaService
 from app.domain.billing.repository import (
     IInvoiceRepository,
     IPlanRepository,
@@ -34,6 +38,7 @@ from app.domain.billing.service import BillingService
 from app.domain.billing.subscriptions import Invoice, Subscription
 
 __all__ = [
+    "QUOTA_EXCEEDED",
     "AlreadySubscribedError",
     "BillingService",
     "CheckoutSession",
@@ -41,10 +46,13 @@ __all__ = [
     "IPaymentProvider",
     "IPlanRepository",
     "ISubscriptionRepository",
+    "ITokenUsage",
+    "IUploadLock",
     "IWebhookEventRepository",
     "Invoice",
     "InvoiceNotFoundError",
     "InvoiceStatus",
+    "MeteredLLMProvider",
     "NotSubscribedError",
     "PaymentProviderError",
     "Plan",
@@ -53,11 +61,15 @@ __all__ = [
     "PlanNotFoundError",
     "ProviderInvoice",
     "ProviderSubscription",
+    "QuotaCheckError",
+    "QuotaExceededError",
+    "QuotaService",
     "SeveralSubscriptionsError",
     "Subscription",
     "SubscriptionNotFoundError",
     "SubscriptionOwnerError",
     "SubscriptionStatus",
+    "TokenQuotaHandler",
     "UnknownPaymentProviderError",
     "WebhookEvent",
     "WebhookNotApplicableError",

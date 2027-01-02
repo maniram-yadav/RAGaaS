@@ -22,7 +22,7 @@ downstream stories.
   `PROCESSING`, `READY`, `FAILED`, `DELETING` (mirrors `Role` in `app.domain.users.entities`: compares/persists as
   a plain string, so the Postgres `String(32)` column round-trips unchanged).
 - `app.domain.ingestion.repository.IDocumentRepository` — ABC with `create`, `get_by_id`,
-  `list_by_org`, `update_status`, `update_schema`, `delete`, all `async`. `list_by_org` is the only multi-row method and
+  `list_by_org`, `count_by_org`, `update_status`, `update_schema`, `delete`, all `async`. `list_by_org` is the only multi-row method and
   every implementation must filter by `org_id` at the query level (no cross-tenant leakage).
   `update_status` takes an optional `error_reason`; omitting it clears the stored one.
   `DELETING` is final: `update_status` atomically refuses any other status for such a document, with
@@ -93,3 +93,4 @@ pytest tests/integration -q   # requires Docker (testcontainers spins up postgre
 - STORY-018 — `Document.error_reason` and the `0003_add_documents_error_reason` migration.
 - STORY-026 — `IDocumentRepository.update_schema`.
 - STORY-045 — the MongoDB implementation and the contract tests of both, see [mongodb-backend.md](mongodb-backend.md).
+- STORY-056 — `IDocumentRepository.count_by_org`.

@@ -77,6 +77,8 @@ class DocumentRepositoryContract:
 
         assert await backend.documents.list_by_org(org_id) == created
         assert await backend.documents.list_by_org("no-such-org") == []
+        assert await backend.documents.count_by_org(org_id) == 3
+        assert await backend.documents.count_by_org("no-such-org") == 0
 
     async def test_update_status_replaces_the_error_reason(self, backend: Backend) -> None:
         created = await backend.create_document()

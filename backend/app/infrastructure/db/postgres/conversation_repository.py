@@ -5,6 +5,7 @@ Self-registers under `"postgres"` in `app.core.repository_factory`.
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from sqlalchemy import delete, func, select, update
@@ -128,6 +129,20 @@ class PostgresConversationRepository(IConversationRepository):
                 .order_by(ConversationModel.updated_at.desc(), ConversationModel.id)
             )
             return [_to_conversation(row) for row in rows]
+
+    async def tokens_used_since(self, org_id: str, since: datetime) -> int:
+        async with self._sessionmaker() as session:
+            statement = (
+                select(func.sum(MessageModel.tokens_used))
+                .join(ConversationModel, ConversationModel.id == MessageModel.conversation_id)
+                .where(
+                    ConversationModel.org_id == org_id,
+                    # Implied by the next one, but leaves out old conversations early.
+                    ConversationModel.updated_at >= since,
+                    MessageModel.created_at >= since,
+                )
+            )
+            return int(await session.scalar(statement) or 0)
 
     async def delete_conversation(self, org_id: str, conversation_id: UUID) -> None:
         async with self._sessionmaker() as session:

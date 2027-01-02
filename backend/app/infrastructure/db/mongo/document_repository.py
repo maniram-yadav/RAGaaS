@@ -81,6 +81,10 @@ class MongoDocumentRepository(IDocumentRepository):
         records = documents.find({"org_id": org_id}).sort("created_at", ASCENDING)
         return [_to_entity(record) async for record in records]
 
+    async def count_by_org(self, org_id: str) -> int:
+        documents = await self._connection.collection(DOCUMENTS)
+        return int(await documents.count_documents({"org_id": org_id}))
+
     async def update_status(
         self, document_id: UUID, status: DocumentStatus, error_reason: str | None = None
     ) -> Document:
