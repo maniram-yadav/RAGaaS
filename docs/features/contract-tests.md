@@ -56,7 +56,8 @@ Exempting an interface also exempts its future implementations.
 ### Limits
 
 - Classes defined inside a function are not found.
-- The check sees that an implementation is registered, not that none of its tests are skipped.
+- The check sees that an implementation is registered, not that none of its tests are skipped. In CI,
+  `--require-services` does ([integration-tests.md](integration-tests.md)).
 - LLM, payment, embedding and moderation providers run against fakes of the vendors' APIs, not the real ones.
 - `IRetriever` documents errors for a failing embedding or vector store. The suite doesn't test them, because
   `TabularRetriever` can often answer without either.
@@ -82,4 +83,5 @@ What is particular to one implementation stays in `tests/unit/` and `tests/integ
 ## Story references
 
 - STORY-059 — the framework, the discovery check, the CI job, and the suites that were missing.
+- STORY-060 — `--require-services` in the CI job.
 - STORY-045, STORY-046, STORY-047, STORY-048, STORY-057 and the billing stories — the suites it builds on.

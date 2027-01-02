@@ -15,7 +15,6 @@ from uuid import uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient
 from motor.motor_asyncio import AsyncIOMotorClient
-from testcontainers.redis import RedisContainer
 
 from app.api.documents import get_document_processing_enqueuer
 from app.core import config
@@ -42,6 +41,7 @@ from tests.integration.storage.conftest import (  # noqa: F401 (fixtures)
     s3_endpoint,
     s3_env,
 )
+from tests.services import redis_server, redis_url_of
 from tests.unit.core.test_config import FakeClock
 
 _SINGLETONS: tuple[Callable[[], Any], ...] = (
@@ -68,9 +68,8 @@ def _forget_singletons() -> None:
 
 @pytest.fixture(scope="module")
 def redis_url() -> Iterator[str]:
-    with RedisContainer() as container:
-        host, port = container.get_container_host_ip(), container.get_exposed_port(6379)
-        yield f"redis://{host}:{port}/0"
+    with redis_server() as container:
+        yield redis_url_of(container)
 
 
 @pytest.fixture

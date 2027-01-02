@@ -16,13 +16,14 @@ from testcontainers.redis import RedisContainer
 
 from app.core.settings import get_settings
 from app.workers import celery_app as celery_app_module
+from tests.services import redis_server, redis_url_of
 
 _ENV_KEYS = ("REDIS_URL",)
 
 
 @pytest.fixture(scope="module")
 def redis_container() -> Iterator[RedisContainer]:
-    with RedisContainer() as container:
+    with redis_server() as container:
         yield container
 
 
@@ -45,9 +46,7 @@ def worker_celery_app(redis_container: RedisContainer) -> Iterator[Celery]:
     process, so only these embedded-worker tests are affected.
     """
     original = {key: os.environ.get(key) for key in _ENV_KEYS}
-    host = redis_container.get_container_host_ip()
-    port = redis_container.get_exposed_port(6379)
-    os.environ["REDIS_URL"] = f"redis://{host}:{port}/0"
+    os.environ["REDIS_URL"] = redis_url_of(redis_container)
     get_settings.cache_clear()
 
     importlib.reload(celery_app_module)

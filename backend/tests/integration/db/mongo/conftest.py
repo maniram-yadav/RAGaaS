@@ -10,15 +10,15 @@ from uuid import uuid4
 
 import pytest
 from motor.motor_asyncio import AsyncIOMotorClient
-from testcontainers.mongodb import MongoDbContainer
 
 from app.infrastructure.db.mongo.connection import MongoConnection
+from tests.services import mongo_server
 
 
 @pytest.fixture(scope="module")
 def mongo_uri() -> Iterator[str]:
-    with MongoDbContainer("mongo:7") as container:
-        yield container.get_connection_url()
+    with mongo_server() as url:
+        yield url
 
 
 @pytest.fixture

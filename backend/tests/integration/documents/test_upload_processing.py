@@ -28,7 +28,6 @@ from kombu.asynchronous import set_event_loop
 from openpyxl import Workbook
 from qdrant_client import AsyncQdrantClient, models
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from testcontainers.qdrant import QdrantContainer
 
 from app.api.deps import get_current_user
 from app.api.documents import get_document_repository, get_storage_service
@@ -72,6 +71,7 @@ from app.workers import celery_app as celery_app_module
 from app.workers import ingestion_tasks, tabular_tasks
 from app.workers.async_bridge import run_async
 from tests.fakes import ColumnDescribingLLM, FakeEmbeddingProvider, no_quotas
+from tests.services import qdrant_server
 
 FIXTURES_DIR = (
     Path(__file__).parents[2] / "unit" / "domain" / "ingestion" / "loaders" / "fixtures"
@@ -82,10 +82,10 @@ FIXTURES_DIR = (
 def _qdrant_env(_infra_env: None) -> Iterator[None]:
     """Point bootstrap `Settings` at a real Qdrant, as `_infra_env` does for the rest."""
     with (
-        QdrantContainer("qdrant/qdrant:v1.11.0") as container,
+        qdrant_server() as url,
         pytest.MonkeyPatch.context() as patch,
     ):
-        patch.setenv("QDRANT_URL", f"http://{container.rest_host_address}")
+        patch.setenv("QDRANT_URL", url)
         patch.setenv("QDRANT_API_KEY", "")
         # Keep the real retry count, but don't wait minutes between attempts.
         patch.setenv("WORKER_TASK_RETRY_BACKOFF_MAX_SECONDS", "0")

@@ -66,7 +66,33 @@ jobs:
         run: pip install -r requirements-dev.txt
 
       - name: Contract tests (pytest)
-        run: pytest tests/contract
+        run: pytest tests/contract --require-services
+
+  # All integration tests, on real Postgres, MongoDB, Redis and Qdrant that the
+  # tests start with testcontainers (STORY-060). `--require-services` fails the
+  # job if a test is skipped, or if one of the four is never started. The first
+  # job runs these tests too, until this one is a required check; then it can
+  # also use `--ignore=tests/integration`.
+  integration-tests:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Integration tests (pytest)
+        run: pytest tests/integration --require-services
 
   docker-build:
     name: Docker build (backend)

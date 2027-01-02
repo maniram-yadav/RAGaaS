@@ -8,7 +8,6 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Iterator
 
 import pytest
-from testcontainers.qdrant import QdrantContainer
 
 from app.core.settings import get_settings
 from app.infrastructure.auth.redis_token_blacklist import get_redis_client
@@ -22,16 +21,17 @@ from tests.integration.documents.conftest import (  # noqa: F401 (fixtures)
     token_blacklist,
     user_repository,
 )
+from tests.services import qdrant_server
 
 
 @pytest.fixture(scope="module")
 def _qdrant_env(_infra_env: None) -> Iterator[None]:  # noqa: F811
     """Point bootstrap `Settings` at a real Qdrant."""
     with (
-        QdrantContainer("qdrant/qdrant:v1.11.0") as container,
+        qdrant_server() as url,
         pytest.MonkeyPatch.context() as patch,
     ):
-        patch.setenv("QDRANT_URL", f"http://{container.rest_host_address}")
+        patch.setenv("QDRANT_URL", url)
         patch.setenv("QDRANT_API_KEY", "")
         get_settings.cache_clear()
         yield

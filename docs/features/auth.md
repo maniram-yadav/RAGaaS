@@ -102,7 +102,7 @@ See [docs/reference/configuration.md](../reference/configuration.md) for the ful
 - `backend/tests/unit/domain/users/test_entities.py` / `test_errors.py` — extended with `Role` enum
   coverage and the two new error types.
 - `backend/tests/integration/auth/` — real Postgres + real Redis via `testcontainers`
-  (`postgres:16-alpine`, `redis:latest`), driving the real `app.main:app` through
+  (`postgres:16-alpine`, `redis:7-alpine`), driving the real `app.main:app` through
   `httpx.AsyncClient`/`ASGITransport` with only `get_auth_service` overridden (mirrors
   `tests/integration/db/postgres/test_repository_factory.py`'s approach of sidestepping
   `ConfigService`'s Mongo dependency for a test that isn't about config resolution):
@@ -117,7 +117,7 @@ Run from `backend/`:
 
 ```
 pytest tests/unit -q          # no external dependencies
-pytest tests/integration -q   # requires Docker (testcontainers: postgres:16-alpine, redis:latest)
+pytest tests/integration -q   # requires Docker (testcontainers: postgres:16-alpine, redis:7-alpine)
 ```
 
 All 100 backend tests pass (83 unit/e2e + 17 integration); `ruff check app tests` and `mypy app` are

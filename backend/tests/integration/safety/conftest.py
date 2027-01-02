@@ -8,19 +8,19 @@ import pytest
 import redis.asyncio as redis
 from testcontainers.redis import RedisContainer
 
+from tests.services import redis_server, redis_url_of
+
 
 @pytest.fixture(scope="module")
 def redis_container() -> Iterator[RedisContainer]:
-    with RedisContainer() as container:
+    with redis_server() as container:
         yield container
 
 
 @pytest.fixture
 async def redis_client(redis_container: RedisContainer) -> AsyncIterator[redis.Redis]:
     """A client of an empty Redis, bound to the current test's event loop."""
-    host = redis_container.get_container_host_ip()
-    port = redis_container.get_exposed_port(6379)
-    client = redis.from_url(f"redis://{host}:{port}/0", decode_responses=True)
+    client = redis.from_url(redis_url_of(redis_container), decode_responses=True)
     await client.flushdb()
     try:
         yield client

@@ -23,6 +23,7 @@ from app.core.settings import get_settings
 from app.infrastructure.auth.redis_token_blacklist import RedisTokenBlacklist
 from app.infrastructure.db.postgres.session import create_postgres_engine, get_postgres_sessionmaker
 from app.infrastructure.db.postgres.user_repository import PostgresUserRepository
+from tests.services import postgres_server, redis_server, redis_url_of
 
 BACKEND_ROOT = Path(__file__).resolve().parents[3]
 ALEMBIC_INI = BACKEND_ROOT / "alembic.ini"
@@ -42,13 +43,13 @@ _ENV_KEYS = (
 
 @pytest.fixture(scope="module")
 def postgres_container() -> Iterator[PostgresContainer]:
-    with PostgresContainer("postgres:16-alpine", driver="asyncpg") as container:
+    with postgres_server() as container:
         yield container
 
 
 @pytest.fixture(scope="module")
 def redis_container() -> Iterator[RedisContainer]:
-    with RedisContainer() as container:
+    with redis_server() as container:
         yield container
 
 
@@ -67,9 +68,7 @@ def _infra_env(
     os.environ["POSTGRES_PASSWORD"] = postgres_container.password
     os.environ["POSTGRES_DB"] = postgres_container.dbname
 
-    redis_host = redis_container.get_container_host_ip()
-    redis_port = redis_container.get_exposed_port(6379)
-    os.environ["REDIS_URL"] = f"redis://{redis_host}:{redis_port}/0"
+    os.environ["REDIS_URL"] = redis_url_of(redis_container)
 
     os.environ["APP_SECRET_KEY"] = "integration-test-secret"
     os.environ["JWT_ALGORITHM"] = "HS256"

@@ -25,6 +25,7 @@ from testcontainers.postgres import PostgresContainer
 
 from app.core.settings import get_settings
 from app.infrastructure.db.postgres.session import create_postgres_engine, get_postgres_sessionmaker
+from tests.services import postgres_server
 
 BACKEND_ROOT = Path(__file__).resolve().parents[4]
 ALEMBIC_INI = BACKEND_ROOT / "alembic.ini"
@@ -35,7 +36,7 @@ _ENV_KEYS = ("POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_USER", "POSTGRES_PASSWO
 
 @pytest.fixture(scope="module")
 def postgres_container() -> Iterator[PostgresContainer]:
-    with PostgresContainer("postgres:16-alpine", driver="asyncpg") as container:
+    with postgres_server() as container:
         yield container
 
 
