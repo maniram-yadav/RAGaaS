@@ -32,6 +32,8 @@ def _environment(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         "AWS_REGION",
         "STRIPE_SECRET_KEY",
         "STRIPE_WEBHOOK_SECRET",
+        "RAZORPAY_KEY_ID",
+        "PAYPAL_CLIENT_ID",
     ):
         monkeypatch.setenv(name, "")
     get_settings.cache_clear()
@@ -99,7 +101,7 @@ def test_valid_changes(path: str, value: object) -> None:
         ("llm/embedding_active", "openai"),
         ("vectorstore/active", "qdrant"),
         ("safety/moderation/active", "openai"),
-        ("payment/active", "stripe"),
+        ("payment/active", "paypal, razorpay, stripe"),
     ],
 )
 def test_an_unknown_provider_is_refused_and_the_known_ones_are_named(

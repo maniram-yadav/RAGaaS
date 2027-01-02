@@ -35,7 +35,11 @@ def register_payment_provider(
 
 
 #: Modules that self-register a builder when imported.
-_PAYMENT_PROVIDER_MODULES: tuple[str, ...] = ("app.infrastructure.payment.stripe_provider",)
+_PAYMENT_PROVIDER_MODULES: tuple[str, ...] = (
+    "app.infrastructure.payment.stripe_provider",
+    "app.infrastructure.payment.razorpay_provider",
+    "app.infrastructure.payment.paypal_provider",
+)
 
 
 def _ensure_registered() -> None:

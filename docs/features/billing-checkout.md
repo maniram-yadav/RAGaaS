@@ -62,6 +62,16 @@ wrong order, and the more advanced one if they have the same second.
   too early, so they get a 503 each time, and Stripe disables endpoints that keep failing.
 - **Event ids are kept forever.** Those older than the provider's retries can be deleted by `processed_at`.
 
+### Setting up Razorpay and PayPal
+
+- **Razorpay:** create a webhook for `https://<backend>/api/billing/webhook/razorpay` with all `subscription.*` events, and
+  put the secret entered there in `RAZORPAY_WEBHOOK_SECRET`. Subscriptions must be enabled for the account.
+- **PayPal:** create a webhook for `https://<backend>/api/billing/webhook/paypal` with `BILLING.SUBSCRIPTION.*` and
+  `PAYMENT.SALE.COMPLETED`, and put its id in `PAYPAL_WEBHOOK_ID`.
+
+They don't do everything like Stripe: see the
+[differences](payment-providers.md#differences-between-the-providers).
+
 ### Setting up Stripe
 
 Create a webhook endpoint for `https://<backend>/api/billing/webhook/stripe` that sends `customer.subscription.*` and
@@ -92,3 +102,4 @@ Nothing was tried against Stripe itself, also not in its test mode.
 ## Story references
 
 - STORY-055 — everything above.
+- STORY-057 — setting up Razorpay and PayPal.

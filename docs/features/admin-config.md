@@ -46,7 +46,7 @@ unknown settings are refused.
   backend must have every repository (`available_backends()` in `repository_factory.py`).
 - **Newly selected or reconfigured providers** are also built once, without a request to them. That finds a missing
   bucket, and a missing credential in the environment of the API process. It doesn't prove that they work.
-- **`payment.active`** only accepts `stripe`, the only payment provider so far (STORY-053).
+- **`payment.active`** accepts `stripe`, `razorpay` and `paypal` (STORY-053, STORY-057).
 - **Credentials:** there is no setting for one, and free texts that look like one (`sk-...`, `AKIA...`,
   a URL with a password, ...) are refused. That is a last resort: many credentials have no recognizable shape.
 

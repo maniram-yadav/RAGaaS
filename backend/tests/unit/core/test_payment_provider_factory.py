@@ -7,8 +7,6 @@ from typing import Any
 
 import pytest
 
-# Self-register "stripe" before the fixture below snapshots the registry.
-import app.infrastructure.payment.stripe_provider  # noqa: F401
 from app.core.config import ConfigService
 from app.core.payment_provider_factory import (
     PAYMENT_PROVIDER_REGISTRY,
@@ -25,6 +23,10 @@ from app.domain.billing import (
     ProviderSubscription,
     WebhookEvent,
 )
+
+# Importing them registers them, before the fixture below snapshots the registry.
+from app.infrastructure.payment.paypal_provider import PayPalProvider
+from app.infrastructure.payment.razorpay_provider import RazorpayProvider
 from app.infrastructure.payment.stripe_provider import StripeProvider
 from tests.unit.core.test_config import FakeSystemConfigCollection
 
@@ -130,3 +132,42 @@ async def test_a_missing_secret_raises(monkeypatch: pytest.MonkeyPatch, name: st
 
     with pytest.raises(PaymentProviderError, match=name):
         await PaymentProviderFactory(_config()).get()
+
+
+NEW_PROVIDERS = [
+    pytest.param(
+        "razorpay",
+        RazorpayProvider,
+        ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"],
+        id="razorpay",
+    ),
+    pytest.param(
+        "paypal",
+        PayPalProvider,
+        ["PAYPAL_CLIENT_ID", "PAYPAL_CLIENT_SECRET", "PAYPAL_WEBHOOK_ID"],
+        id="paypal",
+    ),
+]
+
+
+@pytest.mark.parametrize(("name", "provider_class", "variables"), NEW_PROVIDERS)
+async def test_the_other_providers_are_built_from_their_environment_variables(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    provider_class: type[IPaymentProvider],
+    variables: list[str],
+) -> None:
+    def use(**values: str) -> None:
+        settings = _settings(**{variable.lower(): value for variable, value in values.items()})
+        monkeypatch.setattr(
+            f"app.infrastructure.payment.{name}_provider.get_settings", lambda: settings
+        )
+
+    factory = PaymentProviderFactory(_config({"active": name}))
+    use(**dict.fromkeys(variables, "value"))
+    assert isinstance(await factory.get(), provider_class)
+
+    for missing in variables:
+        use(**{**dict.fromkeys(variables, "value"), missing: ""})
+        with pytest.raises(PaymentProviderError, match=f"^{missing} is not set$"):
+            await factory.get()

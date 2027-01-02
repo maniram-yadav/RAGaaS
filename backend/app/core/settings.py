@@ -82,6 +82,15 @@ class Settings(BaseSettings):
     # --- Payment provider credentials ---
     stripe_secret_key: SecretStr = SecretStr("")
     stripe_webhook_secret: SecretStr = SecretStr("")
+    razorpay_key_id: str = ""
+    razorpay_key_secret: SecretStr = SecretStr("")
+    razorpay_webhook_secret: SecretStr = SecretStr("")
+    paypal_client_id: str = ""
+    paypal_client_secret: SecretStr = SecretStr("")
+    # Id of the webhook at PayPal. Not a secret, but events are verified against it
+    paypal_webhook_id: str = ""
+    # Whether the credentials belong to PayPal's test environment, which has another address
+    paypal_sandbox: bool = False
     # Page of the frontend to which the customer returns from the payment page (STORY-055)
     billing_return_url: str = "http://localhost:3000/billing"
 

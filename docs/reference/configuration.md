@@ -34,7 +34,7 @@ template files in sync in one pass.
 | `llm` | `max_tokens` | Generation max tokens. Claude models that think spend part of it on thinking | `1024` |
 | `llm` | `embedding_active` | Which `IEmbeddingProvider` is active, independent of `llm.active` (STORY-016). Changing it, or `embedding_model`, makes already stored vectors incompatible: documents must be re-embedded | `openai` (only option so far) |
 | `llm` | `embedding_model` | Model name for `IEmbeddingProvider` | `text-embedding-3-small` |
-| `payment` | `active` | Which `IPaymentProvider` is active | `stripe` (the only one so far; `razorpay` and `paypal` come with STORY-057) |
+| `payment` | `active` | Which `IPaymentProvider` is active | `stripe` (`stripe` \| `razorpay` \| `paypal`). They differ in what they can do, see [Payment providers](../features/payment-providers.md#differences-between-the-providers) |
 | `vectorstore` | `active` | Which `IVectorStore` is active | `qdrant` |
 | `retrieval` | `top_k` | How many chunks are retrieved and put in the prompt for each chat question; must be at least 1 (STORY-023) | `5` |
 | `safety` | `max_message_length` | Max characters in a chat message, not counting whitespace around it; must be at least 1 (STORY-036) | `4000` |
@@ -81,7 +81,9 @@ Credentials/secrets are **never** stored here, even for an "active" provider —
 | `LOCAL_STORAGE_BASE_PATH`, `GCS_BUCKET`, `AZURE_STORAGE_CONTAINER` | `ConfigService` fallback for `storage.local.base_path`/`storage.gcs.bucket`/`storage.azure.container` |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe API key and the signing secret of its webhook endpoint (STORY-053). Both are required to use Stripe |
 | `BILLING_RETURN_URL` | Page of the frontend to which the payment page sends the customer back, with `checkout=success` or `checkout=canceled` added to its query (STORY-055). Default `http://localhost:3000/billing` |
-| `RAZORPAY_*`, `PAYPAL_*` | Payment provider credentials. Not read yet (STORY-057) |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Razorpay API key, and the secret entered for its webhook (STORY-057). All are required to use Razorpay |
+| `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID` | Credentials of the REST app at PayPal, and the id PayPal gave the webhook (STORY-057). All are required to use PayPal |
+| `PAYPAL_SANDBOX` | Whether these belong to PayPal's test environment, which has another address (STORY-057). Default `false` |
 | `OPENAI_MODERATION_API_KEY` | Moderation provider credential. Required for chat: without it every message gets a 503 (STORY-044) |
 | `NEXT_PUBLIC_API_BASE_URL` | Frontend → backend API base URL |
 | `NEXT_PUBLIC_SITE_URL` | Canonical frontend origin used to build absolute URLs in `frontend/app/sitemap.ts`/`robots.ts` (STORY-007) |
