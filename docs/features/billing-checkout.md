@@ -1,9 +1,9 @@
-# Checkout, webhooks and cancellation
+# Checkout, subscriptions, webhooks and cancellation
 
 ## Overview
 
-The endpoints with which an organization buys a plan and cancels it, and the one that takes the payment provider's
-reports. Implements the `/api/billing/*` routes of plan §7 and the webhook handling of §4.8. Connects the
+The endpoints with which an organization buys a plan, sees what it bought and cancels it, and the one that takes the
+payment provider's reports. Implements the `/api/billing/*` routes of plan §7 and the webhook handling of §4.8. Connects the
 [payment providers](payment-providers.md) with the [stored subscriptions and invoices](subscriptions-and-invoices.md).
 The plan's [quotas](quota-enforcement.md) apply as soon as the webhook is stored. There are no pages for this yet
 (STORY-058).
@@ -15,6 +15,8 @@ The plan's [quotas](quota-enforcement.md) apply as soon as the webhook is stored
 - `POST /api/billing/checkout-session` — body `{"plan_id"}`. Returns `{"id", "url"}`; send the browser to `url`. Nothing
   is sold by this, nor by the customer coming back: the subscription appears with the webhook. Refused with 404 (no such
   plan), 400 (free plan), 409 (there is a running subscription) or 503 (the provider fails).
+- `GET /api/billing/subscriptions` — all subscriptions of the organization with their invoices, `[]` if there are none.
+  See [below](#the-list-of-subscriptions).
 - `POST /api/billing/cancel` — optional body `{"subscription_id"}`, needed only if several are running. Stops the renewal
   and returns `{"subscription_id", "status", "current_period_end", "cancel_at_period_end"}`. The status normally stays
   `active` until the period ends. Refused with 404 (no such running subscription), 409 (several: the message has their
@@ -23,14 +25,47 @@ The plan's [quotas](quota-enforcement.md) apply as soon as the webhook is stored
   is stored, was stored before or doesn't matter here. Anything else makes the provider send it again: 400 (not signed
   by it), 404 (unknown provider), 413 (over 1 MiB), 503 (can't be stored yet) or 500.
 
-**Who may buy and cancel:** owners and administrators of the organization; other members get a 403. A user without an
-organization is alone in their scope, so they may, whatever their role. Only subscriptions of the user's own organization
+**Who may buy, cancel and see subscriptions:** owners and administrators of the organization; other members get a 403.
+A user without an organization is alone in their scope, so they may, whatever their role. Only subscriptions of the user's own organization
 are ever looked at, and another one's id gets the same 404 as one that doesn't exist.
+
+### The list of subscriptions
+
+```json
+[
+  {
+    "id": "5f0c6c1e-3f0b-4a53-9d0e-6a1f2b7c8d90",
+    "plan": {"id": "0b9d8a52-7c41-4a0e-8f63-2d5e1c9b7a34", "name": "Team"},
+    "provider": "stripe",
+    "status": "active",
+    "current_period_end": "2027-02-01T09:30:00Z",
+    "invoices": [
+      {
+        "id": "c2a7e4d8-91b6-4f35-b0c8-7e3d5a6f1b20",
+        "amount": 1999,
+        "currency": "EUR",
+        "status": "paid",
+        "issued_at": "2027-01-02T09:30:00Z"
+      }
+    ]
+  }
+]
+```
+
+- **Order:** the subscription reported last comes first, which isn't always a running one. Invoices: last issued first.
+- **Subscriptions that are over** are included, and several can be running, so choose by `status`.
+- `status` is `pending`, `trialing`, `active`, `past_due`, `suspended` or `canceled`; that of an invoice `draft`, `open`,
+  `paid`, `uncollectible` or `void`.
+- `amount` is in the smallest unit of the currency, and negative for a credit.
+- `current_period_end` is `null` if the provider gives no date, and `plan.name` if the plan is no longer stored.
+- It shows what webhooks reported and never asks the provider. So a new subscription can be missing for a moment after the
+  customer comes back from the payment page.
 
 ### Classes
 
-- `BillingService` (`app/domain/billing/service.py`) — `start_checkout`, `cancel` and `handle_webhook`, for any provider
-  and database.
+- `BillingService` (`app/domain/billing/service.py`) — `start_checkout`, `list_subscriptions`, `cancel` and
+  `handle_webhook`, for any provider and database. `list_subscriptions` returns `SubscriptionOverview`s: a `Subscription`,
+  the name of its plan and its `Invoice`s.
 - `IWebhookEventRepository` (`app/domain/billing/repository.py`) — `is_processed(provider, event_id)` and
   `mark_processed(provider, event_id)`, from `RepositoryFactory.get_webhook_event_repository(backend=None)`. Implemented
   by `PostgresWebhookEventRepository` (table `webhook_events`, migration `0010`) and `MongoWebhookEventRepository`
@@ -57,7 +92,9 @@ wrong order, and the more advanced one if they have the same second.
 - **Two payment pages** opened before either is paid can both be paid. The check for a running subscription only sees
   what webhooks reported. Stripe has a setting that limits customers to one subscription.
 - **Changing the plan** isn't possible, only cancelling and buying again after the end of the period.
-- **That a subscription was cancelled** isn't stored, only returned by the request, until the provider reports its end.
+- **That a subscription was cancelled** isn't stored, only returned by the cancel request, until the provider reports its
+  end. Until then, the list shows it like one that will be renewed.
+- **The list has no pages**, and reads the invoices of each subscription with a query of its own.
 - **Use a Stripe account of its own.** Invoices for subscriptions of other software can't be told from those that came
   too early, so they get a 503 each time, and Stripe disables endpoints that keep failing.
 - **Event ids are kept forever.** Those older than the provider's retries can be deleted by `processed_at`.
@@ -93,7 +130,7 @@ From `backend/`, with Docker:
 
 - `pytest tests/integration/billing/test_billing.py -q` — real requests on both databases, with the real `stripe` SDK over
   a mocked HTTP transport and webhooks signed locally: tampered, duplicate, simultaneous, failed and out-of-order
-  deliveries, checkout, cancellation, and who may do what.
+  deliveries, checkout, the list of subscriptions, cancellation, and who may do what.
 - `pytest tests/contract/test_webhook_event_repository.py -q` — the contract on a real Postgres and MongoDB.
 - `pytest tests/integration/db/postgres/test_webhook_event_migration.py -q` — the migration.
 
@@ -101,5 +138,6 @@ Nothing was tried against Stripe itself, also not in its test mode.
 
 ## Story references
 
-- STORY-055 — everything above.
+- STORY-055 — everything above, except:
+- STORY-055A — the list of subscriptions.
 - STORY-057 — setting up Razorpay and PayPal.

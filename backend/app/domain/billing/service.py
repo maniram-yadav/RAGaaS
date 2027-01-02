@@ -54,6 +54,17 @@ class Cancellation:
     state: ProviderSubscription
 
 
+@dataclass(frozen=True, slots=True)
+class SubscriptionOverview:
+    """A subscription with what a customer wants to see about it."""
+
+    subscription: Subscription
+    #: `None` if the plan is no longer stored.
+    plan_name: str | None
+    #: Last issued first.
+    invoices: list[Invoice]
+
+
 class BillingService:
     """What the billing endpoints do, for any payment provider and database."""
 
@@ -137,6 +148,25 @@ class BillingService:
         provider = await self._get_provider(subscription.provider)
         state = await provider.cancel_subscription(subscription.provider_subscription_id)
         return Cancellation(subscription.id, state)
+
+    async def list_subscriptions(self, org_id: str) -> list[SubscriptionOverview]:
+        """Return all subscriptions of an organization, also those that are over.
+
+        In the order of `ISubscriptionRepository.list_by_org`. This is what webhooks
+        reported. No payment provider is asked.
+        """
+        subscriptions = await self._subscriptions.list_by_org(org_id)
+        if not subscriptions:
+            return []
+        plan_names = {plan.id: plan.name for plan in await self._plans.list_all()}
+        return [
+            SubscriptionOverview(
+                subscription=subscription,
+                plan_name=plan_names.get(subscription.plan_id),
+                invoices=await self._invoices.list_by_subscription(org_id, subscription.id),
+            )
+            for subscription in subscriptions
+        ]
 
     async def _running(self, org_id: str) -> list[Subscription]:
         return [

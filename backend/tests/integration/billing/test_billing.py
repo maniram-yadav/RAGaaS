@@ -1,4 +1,4 @@
-"""STORY-055: `/api/billing/*` over a real Postgres and MongoDB, with the real `stripe` SDK.
+"""STORY-055, STORY-055A: `/api/billing/*` over real databases, with the real `stripe` SDK.
 
 Requests go through the process-wide factories, as in production. Only Stripe's
 HTTP API is replaced, and webhooks are signed here the way Stripe documents it.
@@ -13,6 +13,7 @@ import json
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qsl
 from uuid import UUID, uuid4
@@ -42,6 +43,7 @@ WEBHOOK_SECRET = "whsec_" + "integration"
 WEBHOOK = "/api/billing/webhook/stripe"
 CHECKOUT = "/api/billing/checkout-session"
 CANCEL = "/api/billing/cancel"
+SUBSCRIPTIONS = "/api/billing/subscriptions"
 T0 = int(time.time()) - 1000
 PERIOD_END = T0 + 30 * 86_400
 
@@ -172,6 +174,13 @@ async def _subscriptions(org_id: str) -> list[Subscription]:
 async def _invoices(subscription: Subscription) -> list[Invoice]:
     repository = await get_repository_factory().get_invoice_repository()
     return await repository.list_by_subscription(subscription.org_id, subscription.id)
+
+
+def _seconds(shown: str) -> float:
+    """A time from a response. Without a time zone it would be read as local time."""
+    time_ = datetime.fromisoformat(shown)
+    assert time_.tzinfo is not None
+    return time_.timestamp()
 
 
 async def _subscribed(
@@ -577,3 +586,147 @@ async def test_a_failed_cancellation_says_so(
 
     assert response.status_code == 503
     assert "internal detail" not in response.text
+
+
+# --- Showing subscriptions and invoices (STORY-055A) ---------------------------
+
+
+async def test_reported_subscriptions_and_invoices_are_shown(
+    client: AsyncClient, plan: Plan, org_id: str, stripe_api: StripeApi
+) -> None:
+    sub_id, old_id, new_id = (f"{kind}_{uuid4().hex}" for kind in ("sub", "in", "in"))
+    later = {**_inv(sub_id, new_id, "open"), "created": T0 + 60, "total": -500}
+    for subject in (_sub(plan, org_id, sub_id), _inv(sub_id, old_id, "paid"), later):
+        assert await _deliver(client, _event(subject)) == 204
+    owner = await _account(client, org_id)
+
+    response = await client.get(SUBSCRIPTIONS, headers=owner)
+
+    assert response.status_code == 200, response.text
+    (stored,) = await _subscriptions(org_id)
+    new, old = await _invoices(stored)
+    # Everything that is returned, so nothing of the provider's ids or `reported_at`.
+    (shown,) = response.json()
+    assert _seconds(shown.pop("current_period_end")) == PERIOD_END
+    issued = [_seconds(invoice.pop("issued_at")) for invoice in shown["invoices"]]
+    assert issued == [T0 + 60, T0]
+    assert shown == {
+        "id": str(stored.id),
+        "plan": {"id": str(plan.id), "name": "Team"},
+        "provider": "stripe",
+        "status": "active",
+        "invoices": [
+            {"id": str(new.id), "amount": -500, "currency": "EUR", "status": "open"},
+            {"id": str(old.id), "amount": 1_999, "currency": "EUR", "status": "paid"},
+        ],
+    }
+    assert stripe_api.requests == []
+
+
+async def test_all_subscriptions_are_shown_last_reported_first(
+    client: AsyncClient, plan: Plan, org_id: str
+) -> None:
+    sub_ids = [f"sub_{uuid4().hex}" for _ in range(3)]
+    for sub_id, status, at in zip(
+        sub_ids, ("canceled", "active", "incomplete"), (T0 + 10, T0 + 20, T0), strict=True
+    ):
+        assert await _deliver(client, _event(_sub(plan, org_id, sub_id, status), at)) == 204
+        invoice = _inv(sub_id, f"in_{uuid4().hex}", "paid")
+        assert await _deliver(client, _event({**invoice, "total": at - T0})) == 204
+    owner = await _account(client, org_id)
+
+    shown = (await client.get(SUBSCRIPTIONS, headers=owner)).json()
+
+    assert [item["status"] for item in shown] == ["active", "canceled", "pending"]
+    assert [item["id"] for item in shown] == [str(s.id) for s in await _subscriptions(org_id)]
+    # Each has its own invoice.
+    assert [[i["amount"] for i in item["invoices"]] for item in shown] == [[20], [10], [0]]
+
+
+async def test_a_subscription_without_an_end_date_is_shown(
+    client: AsyncClient, plan: Plan, org_id: str
+) -> None:
+    """Stripe always gives a date, other providers don't."""
+    now = datetime.now(UTC)
+    status = SubscriptionStatus.PENDING
+    subscription = Subscription(org_id, plan.id, "paypal", f"I-{uuid4().hex}", status, None, now)
+    await (await get_repository_factory().get_subscription_repository()).save(subscription)
+
+    response = await client.get(SUBSCRIPTIONS, headers=await _account(client, org_id))
+
+    assert response.json() == [
+        {
+            "id": str(subscription.id),
+            "plan": {"id": str(plan.id), "name": "Team"},
+            "provider": "paypal",
+            "status": "pending",
+            "current_period_end": None,
+            "invoices": [],
+        }
+    ]
+
+
+async def test_an_organization_sees_nothing_of_another_one(
+    client: AsyncClient, plan: Plan, org_id: str
+) -> None:
+    other_org = f"org-{uuid4()}"
+    shown = {}
+    for org in (org_id, other_org):
+        subscription = await _subscribed(client, plan, org)
+        invoice = _inv(subscription.provider_subscription_id, f"in_{uuid4().hex}", "paid")
+        assert await _deliver(client, _event(invoice)) == 204
+        (stored,) = await _invoices(subscription)
+        shown[org] = [(str(subscription.id), [str(stored.id)])]
+
+    async def seen(org: str | None, role: Role) -> list[tuple[str, list[str]]]:
+        response = await client.get(SUBSCRIPTIONS, headers=await _account(client, org, role))
+        assert response.status_code == 200, response.text
+        return [(s["id"], [i["id"] for i in s["invoices"]]) for s in response.json()]
+
+    for role in (Role.OWNER, Role.ADMIN):
+        assert await seen(org_id, role) == shown[org_id]
+        assert await seen(other_org, role) == shown[other_org]
+        assert await seen(f"org-{uuid4()}", role) == []
+        assert await seen(None, role) == []
+
+
+async def test_who_may_see_subscriptions(client: AsyncClient, plan: Plan, org_id: str) -> None:
+    await _subscribed(client, plan, org_id)
+    member = await _account(client, org_id, Role.MEMBER)
+    alone = await _account(client, None, Role.MEMBER)  # What signup gives.
+    user_id = jwt.get_unverified_claims(alone["Authorization"].removeprefix("Bearer "))["sub"]
+    own = await _subscribed(client, plan, user_id)
+
+    assert (await client.get(SUBSCRIPTIONS)).status_code == 401
+    forged = {"Authorization": "Bearer nonsense"}
+    assert (await client.get(SUBSCRIPTIONS, headers=forged)).status_code == 401
+    assert (await client.get(SUBSCRIPTIONS, headers=member)).status_code == 403
+    response = await client.get(SUBSCRIPTIONS, headers=alone)
+    assert [item["id"] for item in response.json()] == [str(own.id)]
+
+
+async def test_without_subscriptions_the_list_is_empty(
+    client: AsyncClient, database: str, org_id: str
+) -> None:
+    response = await client.get(SUBSCRIPTIONS, headers=await _account(client, org_id))
+
+    assert (response.status_code, response.json()) == (200, [])
+
+
+async def test_a_subscription_is_shown_if_its_plan_is_gone(
+    client: AsyncClient, plan: Plan, org_id: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _subscribed(client, plan, org_id)
+    owner = await _account(client, org_id)
+    plans = await get_repository_factory().get_plan_repository()
+    remaining = [stored for stored in await plans.list_all() if stored.id != plan.id]
+
+    async def _list_all(_self: object) -> list[Plan]:
+        return remaining
+
+    # Nothing deletes plans, and Postgres refuses to delete one that was sold.
+    monkeypatch.setattr(type(plans), "list_all", _list_all)
+    response = await client.get(SUBSCRIPTIONS, headers=owner)
+
+    assert response.status_code == 200, response.text
+    assert response.json()[0]["plan"] == {"id": str(plan.id), "name": None}

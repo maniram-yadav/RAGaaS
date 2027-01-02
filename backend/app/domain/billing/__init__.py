@@ -34,7 +34,7 @@ from app.domain.billing.repository import (
     ISubscriptionRepository,
     IWebhookEventRepository,
 )
-from app.domain.billing.service import BillingService
+from app.domain.billing.service import BillingService, SubscriptionOverview
 from app.domain.billing.subscriptions import Invoice, Subscription
 
 __all__ = [
@@ -67,6 +67,7 @@ __all__ = [
     "SeveralSubscriptionsError",
     "Subscription",
     "SubscriptionNotFoundError",
+    "SubscriptionOverview",
     "SubscriptionOwnerError",
     "SubscriptionStatus",
     "TokenQuotaHandler",

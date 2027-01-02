@@ -1247,6 +1247,37 @@ This backlog turns `RAG_as_a_Service_Project_Plan.md` into a sequence of impleme
 
 ---
 
+### STORY-055A — Read endpoint for subscriptions and invoices
+**Epic/Phase:** Phase 5
+**Depends on:** STORY-052, STORY-054, STORY-055
+
+**Goal:** The API shows an organization its subscriptions and invoices, so STORY-058 can build the account billing page.
+
+**Context:** Sub-story inserted before STORY-058. STORY-054 stores subscriptions and invoices and STORY-055 fills them from webhooks, but no endpoint returns them.
+
+**Scope of work:**
+- `GET /api/billing/subscriptions`: all subscriptions of the caller's organization, in the order of `ISubscriptionRepository.list_by_org`, also those that are over. It is a list because an organization can have several. Empty if there are none.
+- Each subscription has `id`, `plan` (`id` and `name`), `provider`, `status`, `current_period_end`, and `invoices`, in the order of `IInvoiceRepository.list_by_subscription`. If its plan is no longer stored, `plan.name` is `null` and the request still works.
+- Each invoice has `id`, `amount` (smallest unit of the currency), `currency`, `status` and `issued_at`.
+- The providers' own ids and `reported_at` are not returned.
+- The same users may read this as may buy and cancel (STORY-055's `get_billing_user`).
+- It only reads what is stored, and never calls a payment provider.
+
+**Out of scope:** any frontend work, including the proxy (STORY-058); storing `cancel_at_period_end`; usage or quota figures; invoice downloads; pagination; changing plans.
+
+**Interfaces/contracts touched:** `BillingService` and the `/api/billing` router. The repository interfaces already have what is needed.
+
+**Acceptance criteria:**
+- [ ] After a verified webhook activates a subscription and another reports a paid invoice, the endpoint returns both, over Postgres and MongoDB.
+- [ ] An organization never sees subscriptions or invoices of another one.
+- [ ] Requests without a valid login get a 401, and members who may not manage billing get a 403.
+- [ ] An organization without subscriptions gets an empty list.
+- [ ] Existing billing tests still pass.
+
+**Design pattern(s):** Repository, Dependency Inversion.
+
+---
+
 ### STORY-056 — Usage metering / quota enforcement middleware
 **Epic/Phase:** Phase 5
 **Depends on:** STORY-041, STORY-052, STORY-054
@@ -1284,7 +1315,7 @@ This backlog turns `RAG_as_a_Service_Project_Plan.md` into a sequence of impleme
 
 ### STORY-058 — Frontend: billing/subscription pages
 **Epic/Phase:** Phase 5
-**Depends on:** STORY-024, STORY-052, STORY-055
+**Depends on:** STORY-024, STORY-052, STORY-055, STORY-055A
 
 **Goal:** Plan selection, checkout redirect, subscription status, invoice history UI.
 

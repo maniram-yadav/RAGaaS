@@ -4,8 +4,9 @@
 
 Stores which organization subscribed to which plan, and the invoices for it, as the payment provider reports them.
 Implements the `Subscription` and `Invoice` entities of plan §4.8 and §6, on PostgreSQL and MongoDB. It is
-filled by [webhooks](billing-checkout.md), and [quota enforcement](quota-enforcement.md) looks up
-the plan of an organization here.
+filled by [webhooks](billing-checkout.md). Organizations see what is stored through
+[`GET /api/billing/subscriptions`](billing-checkout.md#the-list-of-subscriptions), and
+[quota enforcement](quota-enforcement.md) looks up the plan of an organization here.
 
 ## Interfaces / contracts
 

@@ -52,10 +52,10 @@ sanitization, PII masking, prompt-injection screening, content moderation, rate 
 classification, `MessageRouter`, and wiring it all into the chat endpoint. Owns `app/domain/safety/**`.
 
 ## `billing-engineer`
-STORY-052, STORY-053, STORY-054, STORY-055, STORY-056, STORY-057
+STORY-052, STORY-053, STORY-054, STORY-055, STORY-055A, STORY-056, STORY-057
 
 `Plan` model/repo + public endpoint; `IPaymentProvider`/Stripe; `Subscription`/`Invoice` models;
-checkout/webhook/cancel endpoints; usage metering/quota middleware; Razorpay/PayPal providers. Owns
+checkout/webhook/cancel endpoints; subscription/invoice read endpoint; usage metering/quota middleware; Razorpay/PayPal providers. Owns
 `app/domain/billing/**`. (Billing *frontend* pages are `frontend-engineer`'s, STORY-058.)
 
 ## `frontend-engineer`
@@ -84,5 +84,5 @@ not routed here — so this agent isn't a bottleneck for routine stories.)
 
 ## Coverage check
 
-9 + 7 + 10 + 8 + 10 + 6 + 8 + 10 + 1 = 69 — every `STORY-001`…`STORY-066`, plus the sub-stories
-`STORY-024A`, `STORY-024B` and `STORY-033A`, appears exactly once above.
+9 + 7 + 10 + 8 + 10 + 7 + 8 + 10 + 1 = 70 — every `STORY-001`…`STORY-066`, plus the sub-stories
+`STORY-024A`, `STORY-024B`, `STORY-033A` and `STORY-055A`, appears exactly once above.

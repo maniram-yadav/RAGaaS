@@ -1,4 +1,6 @@
-"""`/api/billing/*` router (STORY-055): buying a plan, cancelling it, and the providers' webhooks.
+"""`/api/billing/*` router (STORY-055, STORY-055A).
+
+Buying a plan, cancelling it, what was bought, and the providers' webhooks.
 
 The webhook endpoint has no user: the provider's signature is its authentication.
 """
@@ -20,11 +22,14 @@ from app.core.settings import Settings, get_settings
 from app.domain.billing import (
     AlreadySubscribedError,
     BillingService,
+    Invoice,
+    InvoiceStatus,
     NotSubscribedError,
     PaymentProviderError,
     PlanNotForSaleError,
     PlanNotFoundError,
     SeveralSubscriptionsError,
+    SubscriptionOverview,
     SubscriptionStatus,
     UnknownPaymentProviderError,
     WebhookNotApplicableError,
@@ -69,6 +74,59 @@ class CancelResponse(BaseModel):
     #: Until when that is.
     current_period_end: datetime | None
     cancel_at_period_end: bool
+
+
+class SubscribedPlanResponse(BaseModel):
+    """The plan of a subscription."""
+
+    id: UUID
+    #: `None` if the plan is no longer stored.
+    name: str | None
+
+
+class InvoiceResponse(BaseModel):
+    """An `Invoice`, without the provider's id."""
+
+    id: UUID
+    #: In the smallest unit of the currency. Negative for a credit.
+    amount: int
+    currency: str
+    status: InvoiceStatus
+    issued_at: datetime
+
+    @classmethod
+    def from_domain(cls, invoice: Invoice) -> InvoiceResponse:
+        return cls(
+            id=invoice.id,
+            amount=invoice.amount,
+            currency=invoice.currency,
+            status=invoice.status,
+            issued_at=invoice.issued_at,
+        )
+
+
+class SubscriptionResponse(BaseModel):
+    """A `Subscription` with its invoices, without the provider's id."""
+
+    id: UUID
+    plan: SubscribedPlanResponse
+    provider: str
+    status: SubscriptionStatus
+    #: Until when it is paid. `None` if the provider gives no date.
+    current_period_end: datetime | None
+    invoices: list[InvoiceResponse]
+
+    @classmethod
+    def from_domain(cls, overview: SubscriptionOverview) -> SubscriptionResponse:
+        subscription = overview.subscription
+        return cls(
+            id=subscription.id,
+            plan=SubscribedPlanResponse(id=subscription.plan_id, name=overview.plan_name),
+            provider=subscription.provider,
+            status=subscription.status,
+            current_period_end=subscription.current_period_end,
+            invoices=[InvoiceResponse.from_domain(invoice) for invoice in overview.invoices],
+        )
 
 
 async def get_billing_service(
@@ -116,6 +174,19 @@ def _provider_failed(exc: PaymentProviderError) -> HTTPException:
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
         detail="The payment provider can't be reached right now. Please try again later.",
     )
+
+
+@router.get("/subscriptions", response_model=list[SubscriptionResponse])
+async def list_subscriptions(
+    user: User = Depends(get_billing_user),
+    billing: BillingService = Depends(get_billing_service),
+) -> list[SubscriptionResponse]:
+    """Return all subscriptions of the organization with their invoices, as webhooks reported them.
+
+    Also those that are over. The last reported one comes first, and its last invoice.
+    """
+    overviews = await billing.list_subscriptions(org_id_for(user))
+    return [SubscriptionResponse.from_domain(overview) for overview in overviews]
 
 
 @router.post("/checkout-session", response_model=CheckoutResponse)
