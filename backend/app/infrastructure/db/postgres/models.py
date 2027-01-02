@@ -6,8 +6,9 @@
 `MessageModel` map `app.domain.chat.entities` (STORY-022), and
 `TabularColumnProfileModel` maps `app.domain.processing.column_profile`
 (STORY-027). `TabularRowModel` holds the rows of `ITabularStore` (STORY-029),
-`AdminAuditLogModel` maps `app.domain.admin.entities` (STORY-050), and `PlanModel`
-maps `app.domain.billing.entities` (STORY-052). All intentionally live here
+`AdminAuditLogModel` maps `app.domain.admin.entities` (STORY-050), `PlanModel` maps
+`app.domain.billing.entities` (STORY-052), and `SubscriptionModel` and `InvoiceModel`
+map `app.domain.billing.subscriptions` (STORY-054). All intentionally live here
 (infra), not in `app/domain/**` — the domain layer stays framework-free
 (Dependency Inversion). Conversion between an ORM row and its domain entity
 happens in the matching `Postgres*Repository`.
@@ -19,7 +20,17 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Index, Integer, String, Text, func
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    func,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.orm import Mapped, mapped_column
@@ -236,3 +247,63 @@ class PlanModel(Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
     interval: Mapped[str] = mapped_column(String(16), nullable=False)
     quotas_json: Mapped[dict[str, int]] = mapped_column(JSON, nullable=False)
+
+
+class SubscriptionModel(Base):
+    """`subscriptions` table — plans sold to organizations (plan §6)."""
+
+    __tablename__ = "subscriptions"
+    __table_args__ = (
+        Index(
+            "uq_subscriptions_provider_provider_subscription_id",
+            "provider",
+            "provider_subscription_id",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    # Not a foreign key yet, like `DocumentModel.org_id`.
+    org_id: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    plan_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("plans.id"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    provider_subscription_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    current_period_end: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    reported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class InvoiceModel(Base):
+    """`invoices` table — invoices for subscriptions (plan §6)."""
+
+    __tablename__ = "invoices"
+    # Also serves lookups by subscription. Not unique by the provider's id alone:
+    # two providers could use the same one.
+    __table_args__ = (
+        Index(
+            "uq_invoices_subscription_id_provider_invoice_id",
+            "subscription_id",
+            "provider_invoice_id",
+            unique=True,
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    subscription_id: Mapped[uuid.UUID] = mapped_column(
+        PG_UUID(as_uuid=True), ForeignKey("subscriptions.id", ondelete="CASCADE"), nullable=False
+    )
+    provider_invoice_id: Mapped[str] = mapped_column(String(255), nullable=False)
+    # 32 bits aren't enough for currencies with small units.
+    amount: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False)
+    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    reported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

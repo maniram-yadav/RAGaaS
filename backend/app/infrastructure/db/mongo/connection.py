@@ -26,6 +26,7 @@ COLUMN_PROFILES = "tabular_column_profiles"
 TABULAR_ROWS = "tabular_rows"
 ADMIN_AUDIT_LOGS = "admin_audit_logs"
 PLANS = "plans"
+SUBSCRIPTIONS = "subscriptions"
 
 #: MongoDB has no migrations here: collections appear with the first write, and
 #: creating an index that already exists does nothing.
@@ -43,6 +44,10 @@ _INDEXES: dict[str, list[IndexModel]] = {
         IndexModel([("document_id", ASCENDING), ("run", ASCENDING), ("row_index", ASCENDING)])
     ],
     ADMIN_AUDIT_LOGS: [IndexModel([("created_at", ASCENDING)])],
+    SUBSCRIPTIONS: [
+        IndexModel([("provider", ASCENDING), ("provider_subscription_id", ASCENDING)], unique=True),
+        IndexModel([("org_id", ASCENDING)]),
+    ],
 }
 
 

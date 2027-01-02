@@ -21,14 +21,18 @@ import pytest
 import app.infrastructure.db.mongo.admin_audit_log_repository  # noqa: E402,F401
 import app.infrastructure.db.mongo.conversation_repository  # noqa: E402,F401
 import app.infrastructure.db.mongo.document_repository  # noqa: E402,F401
+import app.infrastructure.db.mongo.invoice_repository  # noqa: E402,F401
 import app.infrastructure.db.mongo.plan_repository  # noqa: E402,F401
+import app.infrastructure.db.mongo.subscription_repository  # noqa: E402,F401
 import app.infrastructure.db.mongo.tabular_profile_repository  # noqa: E402,F401
 import app.infrastructure.db.mongo.tabular_store  # noqa: E402,F401
 import app.infrastructure.db.mongo.user_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.admin_audit_log_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.conversation_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.document_repository  # noqa: E402,F401
+import app.infrastructure.db.postgres.invoice_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.plan_repository  # noqa: E402,F401
+import app.infrastructure.db.postgres.subscription_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.tabular_profile_repository  # noqa: E402,F401
 import app.infrastructure.db.postgres.tabular_store  # noqa: E402,F401
 import app.infrastructure.db.postgres.user_repository  # noqa: E402,F401
@@ -37,7 +41,9 @@ from app.core.repository_factory import (
     ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY,
     CONVERSATION_REPOSITORY_REGISTRY,
     DOCUMENT_REPOSITORY_REGISTRY,
+    INVOICE_REPOSITORY_REGISTRY,
     PLAN_REPOSITORY_REGISTRY,
+    SUBSCRIPTION_REPOSITORY_REGISTRY,
     TABULAR_PROFILE_REPOSITORY_REGISTRY,
     TABULAR_STORE_REGISTRY,
     USER_REPOSITORY_REGISTRY,
@@ -46,7 +52,9 @@ from app.core.repository_factory import (
     register_admin_audit_log_repository,
     register_conversation_repository,
     register_document_repository,
+    register_invoice_repository,
     register_plan_repository,
+    register_subscription_repository,
     register_tabular_profile_repository,
     register_tabular_store,
     register_user_repository,
@@ -128,6 +136,22 @@ def _restore_plan_registry() -> Iterator[None]:
     yield
     PLAN_REPOSITORY_REGISTRY.clear()
     PLAN_REPOSITORY_REGISTRY.update(original)
+
+
+@pytest.fixture(autouse=True)
+def _restore_subscription_registry() -> Iterator[None]:
+    original = dict(SUBSCRIPTION_REPOSITORY_REGISTRY)
+    yield
+    SUBSCRIPTION_REPOSITORY_REGISTRY.clear()
+    SUBSCRIPTION_REPOSITORY_REGISTRY.update(original)
+
+
+@pytest.fixture(autouse=True)
+def _restore_invoice_registry() -> Iterator[None]:
+    original = dict(INVOICE_REPOSITORY_REGISTRY)
+    yield
+    INVOICE_REPOSITORY_REGISTRY.clear()
+    INVOICE_REPOSITORY_REGISTRY.update(original)
 
 
 def test_postgres_is_registered_by_default() -> None:
@@ -282,6 +306,8 @@ def test_every_family_has_the_same_backends() -> None:
         TABULAR_STORE_REGISTRY,
         ADMIN_AUDIT_LOG_REPOSITORY_REGISTRY,
         PLAN_REPOSITORY_REGISTRY,
+        SUBSCRIPTION_REPOSITORY_REGISTRY,
+        INVOICE_REPOSITORY_REGISTRY,
     ):
         assert {"postgres", "mongo"} <= set(registry)
 
@@ -310,6 +336,32 @@ async def test_get_plan_repository_dispatches_by_backend() -> None:
     assert await factory.get_plan_repository("other") is other
     with pytest.raises(ValueError, match="does-not-exist"):
         await factory.get_plan_repository("does-not-exist")
+
+
+async def test_get_subscription_repository_dispatches_by_backend() -> None:
+    active, other = object(), object()
+    register_subscription_repository("fake")(lambda: active)  # type: ignore[arg-type,return-value]
+    register_subscription_repository("other")(lambda: other)  # type: ignore[arg-type,return-value]
+
+    factory = RepositoryFactory(config_service=_FakeConfigService(active="fake"))
+
+    assert await factory.get_subscription_repository() is active
+    assert await factory.get_subscription_repository("other") is other
+    with pytest.raises(ValueError, match="does-not-exist"):
+        await factory.get_subscription_repository("does-not-exist")
+
+
+async def test_get_invoice_repository_dispatches_by_backend() -> None:
+    active, other = object(), object()
+    register_invoice_repository("fake")(lambda: active)  # type: ignore[arg-type,return-value]
+    register_invoice_repository("other")(lambda: other)  # type: ignore[arg-type,return-value]
+
+    factory = RepositoryFactory(config_service=_FakeConfigService(active="fake"))
+
+    assert await factory.get_invoice_repository() is active
+    assert await factory.get_invoice_repository("other") is other
+    with pytest.raises(ValueError, match="does-not-exist"):
+        await factory.get_invoice_repository("does-not-exist")
 
 
 def test_a_backend_without_every_repository_is_not_available() -> None:

@@ -18,7 +18,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.admin import AdminAction, AdminAuditLog, IAdminAuditLogRepository
-from app.domain.billing import IPlanRepository
+from app.domain.billing import (
+    IInvoiceRepository,
+    IPlanRepository,
+    ISubscriptionRepository,
+    Plan,
+    PlanInterval,
+)
 from app.domain.chat.repository import IConversationRepository
 from app.domain.ingestion import Document
 from app.domain.ingestion.repository import IDocumentRepository
@@ -29,8 +35,10 @@ from app.infrastructure.db.mongo import connection as mongo
 from app.infrastructure.db.mongo.admin_audit_log_repository import MongoAdminAuditLogRepository
 from app.infrastructure.db.mongo.conversation_repository import MongoConversationRepository
 from app.infrastructure.db.mongo.document_repository import MongoDocumentRepository
+from app.infrastructure.db.mongo.invoice_repository import MongoInvoiceRepository
 from app.infrastructure.db.mongo.json_text import from_json_text
 from app.infrastructure.db.mongo.plan_repository import MongoPlanRepository
+from app.infrastructure.db.mongo.subscription_repository import MongoSubscriptionRepository
 from app.infrastructure.db.mongo.tabular_profile_repository import MongoTabularProfileRepository
 from app.infrastructure.db.mongo.tabular_store import MongoTabularStore
 from app.infrastructure.db.mongo.user_repository import MongoUserRepository
@@ -39,13 +47,16 @@ from app.infrastructure.db.postgres.admin_audit_log_repository import (
 )
 from app.infrastructure.db.postgres.conversation_repository import PostgresConversationRepository
 from app.infrastructure.db.postgres.document_repository import PostgresDocumentRepository
+from app.infrastructure.db.postgres.invoice_repository import PostgresInvoiceRepository
 from app.infrastructure.db.postgres.models import (
     AdminAuditLogModel,
+    InvoiceModel,
     MessageModel,
     TabularColumnProfileModel,
     TabularRowModel,
 )
 from app.infrastructure.db.postgres.plan_repository import PostgresPlanRepository
+from app.infrastructure.db.postgres.subscription_repository import PostgresSubscriptionRepository
 from app.infrastructure.db.postgres.tabular_profile_repository import (
     PostgresTabularProfileRepository,
 )
@@ -71,6 +82,8 @@ class Backend(ABC):
     rows: ITabularStore
     audit_log: IAdminAuditLogRepository
     plans: IPlanRepository
+    subscriptions: ISubscriptionRepository
+    invoices: IInvoiceRepository
     #: Raised for a second profile of a column. The interface doesn't name it.
     duplicate_column_error: type[Exception]
 
@@ -87,12 +100,21 @@ class Backend(ABC):
         """How many rows are stored for the document, over all of its tables."""
 
     @abstractmethod
+    async def count_invoices(self, subscription_id: UUID) -> int:
+        """How many invoices are stored for the subscription."""
+
+    @abstractmethod
     async def audit_entries(self) -> list[AdminAuditLog]:
         """The stored audit log, oldest first. The application only writes it."""
 
     async def create_user(self) -> UUID:
         user = User(email=f"user-{uuid4()}@example.com", hashed_password="hashed", name="User")
         return (await self.users.create(user)).id
+
+    async def create_plan(self) -> UUID:
+        plan = Plan(uuid4(), "Team", 1_999, "EUR", PlanInterval.MONTH, {"max_docs": 5})
+        await self.plans.add_if_missing(plan)
+        return plan.id
 
     async def create_document(self, org_id: str = ORG, **overrides: object) -> Document:
         values: dict[str, object] = {
@@ -125,6 +147,9 @@ class PostgresBackend(Backend):
 
     async def count_rows(self, document_id: UUID) -> int:
         return await self._count(TabularRowModel, TabularRowModel.document_id, document_id)
+
+    async def count_invoices(self, subscription_id: UUID) -> int:
+        return await self._count(InvoiceModel, InvoiceModel.subscription_id, subscription_id)
 
     async def audit_entries(self) -> list[AdminAuditLog]:
         model = AdminAuditLogModel
@@ -160,6 +185,11 @@ class MongoBackend(Backend):
     async def count_rows(self, document_id: UUID) -> int:
         return await self._count(mongo.TABULAR_ROWS, "document_id", document_id)
 
+    async def count_invoices(self, subscription_id: UUID) -> int:
+        collection = await self.connection.collection(mongo.SUBSCRIPTIONS)
+        record = await collection.find_one({"_id": subscription_id})
+        return 0 if record is None else len(record["invoices"])
+
     async def audit_entries(self) -> list[AdminAuditLog]:
         collection = await self.connection.collection(mongo.ADMIN_AUDIT_LOGS)
         return [
@@ -185,6 +215,8 @@ def build_postgres_backend(sessionmaker: async_sessionmaker[AsyncSession]) -> Po
         rows=PostgresTabularStore(sessionmaker),
         audit_log=PostgresAdminAuditLogRepository(sessionmaker),
         plans=PostgresPlanRepository(sessionmaker),
+        subscriptions=PostgresSubscriptionRepository(sessionmaker),
+        invoices=PostgresInvoiceRepository(sessionmaker),
         duplicate_column_error=IntegrityError,
         sessionmaker=sessionmaker,
     )
@@ -199,6 +231,8 @@ def build_mongo_backend(connection: mongo.MongoConnection) -> MongoBackend:
         rows=MongoTabularStore(connection),
         audit_log=MongoAdminAuditLogRepository(connection),
         plans=MongoPlanRepository(connection),
+        subscriptions=MongoSubscriptionRepository(connection),
+        invoices=MongoInvoiceRepository(connection),
         duplicate_column_error=ValueError,
         connection=connection,
     )

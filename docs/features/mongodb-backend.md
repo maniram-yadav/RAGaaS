@@ -20,6 +20,8 @@ No interface was added or changed. In `app.infrastructure.db.mongo`, each regist
 | `MongoTabularStore` | `ITabularStore` | [tabular-store.md](tabular-store.md) |
 | `MongoAdminAuditLogRepository` | `IAdminAuditLogRepository` | [admin-config.md](admin-config.md) |
 | `MongoPlanRepository` | `IPlanRepository` | [billing-plans.md](billing-plans.md) |
+| `MongoSubscriptionRepository` | `ISubscriptionRepository` | [subscriptions-and-invoices.md](subscriptions-and-invoices.md) |
+| `MongoInvoiceRepository` | `IInvoiceRepository` | [subscriptions-and-invoices.md](subscriptions-and-invoices.md) |
 
 They share `MongoConnection` (`connection.py`; `get_mongo_connection()` is the process-wide one), which creates the
 indexes before the first use. There are no migrations. MongoDB 5 or later is needed; `docker-compose.yml` has 7.
@@ -41,6 +43,7 @@ one. So the backend doesn't use them, and relies on a change of one document bei
   batch and removes its own records.
 - **Deleting a conversation:** hides it, deletes its messages, and then the conversation. `add_message` checks after
   writing that the conversation still exists, and removes the message if not.
+- **Invoices** are kept inside the record of their subscription, so one update checks the subscription and writes.
 
 Limits:
 
@@ -57,13 +60,14 @@ Limits:
 | Times | microseconds | milliseconds; messages of a conversation are at least 1 ms apart, so their order is kept |
 | References to users | `uploaded_by` and `user_id` must exist, and such a user can't be deleted | not checked |
 | Length of names, titles and similar text | limited by the column | not limited |
+| Plan of a subscription | must exist | not checked |
 | Two profiles of one column | `IntegrityError` | `ValueError` |
 | Size of one record | up to 255 MB for a row | 16 MB, for a row, a message and a document with its schema; larger ones fail |
 | Whole numbers in rows | any size | up to 34 digits; larger ones are refused with `ValueError` |
 | Floats from 1e16 in rows | returned as `int` | returned as `float` |
 
 Switching doesn't copy any data: users have to sign up again, plans have to be
-[seeded](billing-plans.md#seeding), and documents of the other backend aren't listed. Vectors
+[seeded](billing-plans.md#seeding), and documents, subscriptions and invoices of the other backend aren't listed. Vectors
 and files don't follow `db.active`, so those of the other backend's documents stay where they are.
 
 ### Storage format
@@ -97,7 +101,7 @@ From `backend/`; all but the unit tests need Docker:
 - `pytest tests/unit/infrastructure/db/mongo tests/unit/core/test_repository_factory.py -q` — conversion of values, and
   registration.
 
-To add a backend: implement the seven interfaces, list the modules in `repository_factory.py`, and add a `Backend`
+To add a backend: implement the nine interfaces, list the modules in `repository_factory.py`, and add a `Backend`
 subclass with its mixin to `tests/contract/backends.py` and a subclass per contract.
 
 ## Story references
@@ -105,3 +109,4 @@ subclass with its mixin to `tests/contract/backends.py` and a subclass per contr
 - STORY-045 — everything above, except:
 - STORY-050 — `MongoAdminAuditLogRepository`.
 - STORY-052 — `MongoPlanRepository`.
+- STORY-054 — `MongoSubscriptionRepository` and `MongoInvoiceRepository`.
