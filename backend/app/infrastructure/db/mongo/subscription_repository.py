@@ -20,7 +20,7 @@ from app.core.repository_factory import register_subscription_repository
 from app.domain.billing.errors import SubscriptionNotFoundError, SubscriptionOwnerError
 from app.domain.billing.payments import SubscriptionStatus
 from app.domain.billing.repository import ISubscriptionRepository
-from app.domain.billing.subscriptions import Subscription
+from app.domain.billing.subscriptions import Subscription, replaceable_statuses
 from app.infrastructure.db.mongo.connection import (
     SUBSCRIPTIONS,
     MongoConnection,
@@ -75,7 +75,17 @@ class MongoSubscriptionRepository(ISubscriptionRepository):
         applies = {
             "$and": [
                 {"$eq": [{"$ifNull": ["$org_id", org_id]}, org_id]},
-                {"$lte": ["$reported_at", subscription.reported_at]},
+                {
+                    "$or": [
+                        {"$lt": ["$reported_at", subscription.reported_at]},
+                        {
+                            "$and": [
+                                {"$eq": ["$reported_at", subscription.reported_at]},
+                                {"$in": ["$status", replaceable_statuses(subscription.status)]},
+                            ]
+                        },
+                    ]
+                },
             ]
         }
         record = await collection.find_one_and_update(

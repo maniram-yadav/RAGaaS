@@ -20,7 +20,7 @@ from app.core.repository_factory import register_invoice_repository
 from app.domain.billing.errors import InvoiceNotFoundError, SubscriptionNotFoundError
 from app.domain.billing.payments import InvoiceStatus
 from app.domain.billing.repository import IInvoiceRepository
-from app.domain.billing.subscriptions import Invoice
+from app.domain.billing.subscriptions import Invoice, replaceable_statuses
 from app.infrastructure.db.mongo.connection import (
     SUBSCRIPTIONS,
     MongoConnection,
@@ -65,7 +65,17 @@ class MongoInvoiceRepository(IInvoiceRepository):
         applies = {
             "$and": [
                 {"$eq": ["$$this.provider_invoice_id", provider_invoice_id]},
-                {"$lte": ["$$this.reported_at", invoice.reported_at]},
+                {
+                    "$or": [
+                        {"$lt": ["$$this.reported_at", invoice.reported_at]},
+                        {
+                            "$and": [
+                                {"$eq": ["$$this.reported_at", invoice.reported_at]},
+                                {"$in": ["$$this.status", replaceable_statuses(invoice.status)]},
+                            ]
+                        },
+                    ]
+                },
             ]
         }
         updated = {

@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import and_, case, delete, select
+from sqlalchemy import and_, case, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -15,7 +15,7 @@ from app.core.repository_factory import register_subscription_repository
 from app.domain.billing.errors import SubscriptionNotFoundError, SubscriptionOwnerError
 from app.domain.billing.payments import SubscriptionStatus
 from app.domain.billing.repository import ISubscriptionRepository
-from app.domain.billing.subscriptions import Subscription
+from app.domain.billing.subscriptions import Subscription, replaceable_statuses
 from app.infrastructure.db.postgres.models import SubscriptionModel
 from app.infrastructure.db.postgres.session import get_postgres_sessionmaker
 
@@ -55,7 +55,16 @@ class PostgresSubscriptionRepository(ISubscriptionRepository):
             reported_at=subscription.reported_at,
         )
         given = statement.excluded
-        applies = and_(model.org_id == given.org_id, model.reported_at <= given.reported_at)
+        applies = and_(
+            model.org_id == given.org_id,
+            or_(
+                model.reported_at < given.reported_at,
+                and_(
+                    model.reported_at == given.reported_at,
+                    model.status.in_(replaceable_statuses(subscription.status)),
+                ),
+            ),
+        )
         # Conditions per column instead of a `WHERE`, which would return no row if
         # nothing is to be changed.
         upsert = statement.on_conflict_do_update(

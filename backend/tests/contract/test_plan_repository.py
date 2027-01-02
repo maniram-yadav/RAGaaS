@@ -40,6 +40,14 @@ class PlanRepositoryContract:
         assert stored == plan
         assert isinstance(stored.interval, PlanInterval)
 
+    async def test_a_plan_is_found_by_its_id(self, backend: Backend) -> None:
+        plan = _plan()
+        await backend.plans.add_if_missing(plan)
+        await backend.plans.add_if_missing(_plan())
+
+        assert await backend.plans.get(plan.id) == plan
+        assert await backend.plans.get(uuid4()) is None
+
     async def test_an_existing_plan_is_not_changed(self, backend: Backend) -> None:
         plan = _plan()
         await backend.plans.add_if_missing(plan)

@@ -17,6 +17,10 @@ class IPlanRepository(ABC):
         """Return every plan, cheapest first, and those with the same price by id."""
 
     @abstractmethod
+    async def get(self, plan_id: UUID) -> Plan | None:
+        """Return a plan, or `None` if there is none with this id."""
+
+    @abstractmethod
     async def add_if_missing(self, plan: Plan) -> bool:
         """Store `plan`, unless there is one with its id, which stays as it is.
 
@@ -40,7 +44,8 @@ class ISubscriptionRepository(ABC):
         replaces `plan_id`, `status`, `current_period_end` and `reported_at`, if
         `reported_at` isn't before the stored one. This is atomic, so reports can
         come twice, at once and in any order. Of different reports with the same
-        `reported_at`, the one saved last stays.
+        `reported_at`, the one with the more advanced status stays (see
+        `replaceable_statuses`), and if that is equal too, the one saved last.
 
         Returns:
             What is stored now. Its `id` is the one of the first save, and its
@@ -77,6 +82,23 @@ class ISubscriptionRepository(ABC):
 
         Raises:
             SubscriptionNotFoundError: if the organization has none with this id.
+        """
+
+
+class IWebhookEventRepository(ABC):
+    """Remembers which events of payment providers were processed.
+
+    Not scoped by organization: it only has the providers' event ids.
+    """
+
+    @abstractmethod
+    async def is_processed(self, provider: str, event_id: str) -> bool:
+        """Return whether `mark_processed` was called for the event."""
+
+    @abstractmethod
+    async def mark_processed(self, provider: str, event_id: str) -> None:
+        """Remember the event. To be called only after all its changes are stored:
+        an event that is remembered is never processed again. Doing it twice is no error.
         """
 
 

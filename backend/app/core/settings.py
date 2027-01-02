@@ -82,6 +82,8 @@ class Settings(BaseSettings):
     # --- Payment provider credentials ---
     stripe_secret_key: SecretStr = SecretStr("")
     stripe_webhook_secret: SecretStr = SecretStr("")
+    # Page of the frontend to which the customer returns from the payment page (STORY-055)
+    billing_return_url: str = "http://localhost:3000/billing"
 
     # --- Object storage credentials (empty AWS ones: boto3 looks for them itself, e.g. an IAM role)
     aws_access_key_id: SecretStr = SecretStr("")

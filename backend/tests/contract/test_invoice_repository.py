@@ -125,6 +125,30 @@ class InvoiceRepositoryContract:
 
         assert stored.status is InvoiceStatus.PAID
 
+    @pytest.mark.parametrize(
+        ("stored", "given", "replaced"),
+        [
+            (InvoiceStatus.OPEN, InvoiceStatus.DRAFT, False),
+            (InvoiceStatus.PAID, InvoiceStatus.DRAFT, False),
+            (InvoiceStatus.PAID, InvoiceStatus.OPEN, False),
+            (InvoiceStatus.VOID, InvoiceStatus.OPEN, False),
+            (InvoiceStatus.PAID, InvoiceStatus.UNCOLLECTIBLE, False),
+            (InvoiceStatus.DRAFT, InvoiceStatus.OPEN, True),
+            (InvoiceStatus.UNCOLLECTIBLE, InvoiceStatus.PAID, True),
+        ],
+    )
+    async def test_of_reports_with_the_same_time_the_more_advanced_stays(
+        self, backend: Backend, stored: InvoiceStatus, given: InvoiceStatus, replaced: bool
+    ) -> None:
+        owner = await _subscription(backend)
+        first = _invoice(owner, status=stored)
+        await backend.invoices.save(owner.org_id, first)
+        second = replace(first, status=given, amount=1)
+
+        result = await backend.invoices.save(owner.org_id, second)
+
+        assert result == (second if replaced else first)
+
     async def test_simultaneous_reports_make_one_record_with_the_newest_state(
         self, backend: Backend
     ) -> None:

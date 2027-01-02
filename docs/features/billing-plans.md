@@ -4,7 +4,7 @@
 
 The plans a customer can choose from, with their price and quotas, stored in the database and readable by anybody
 through `GET /api/plans`. Implements the `Plan` entity of plan §4.8 and §6 and its route in §7. Nothing enforces the
-quotas yet (STORY-056), and nobody can subscribe yet (STORY-053 to STORY-055).
+quotas yet (STORY-056). Buying one is described in [checkout](billing-checkout.md).
 
 ## Interfaces / contracts
 
@@ -14,6 +14,7 @@ quotas yet (STORY-056), and nobody can subscribe yet (STORY-053 to STORY-055).
 - `IPlanRepository` (`app/domain/billing/repository.py`) — from `RepositoryFactory.get_plan_repository(backend=None)`,
   by default for the active database:
   - `list_all()` — every plan by price, then by id.
+  - `get(plan_id)` — or `None`.
   - `add_if_missing(plan)` — stores the plan and returns `True`, or returns `False` if its id exists. An existing plan
     is never changed, also if several processes do this at once.
 - `PostgresPlanRepository` (table `plans`, migration `0008`) and `MongoPlanRepository` (collection `plans`).
@@ -62,4 +63,5 @@ From `backend/`; all but the last need Docker:
 
 ## Story references
 
-- STORY-052 — everything above.
+- STORY-052 — everything above, except:
+- STORY-055 — `IPlanRepository.get`.

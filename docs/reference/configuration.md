@@ -80,6 +80,7 @@ Credentials/secrets are **never** stored here, even for an "active" provider —
 | `AZURE_STORAGE_CONNECTION_STRING` | Azure Blob credentials (STORY-047). Must contain an `AccountKey`, which signs the presigned URLs |
 | `LOCAL_STORAGE_BASE_PATH`, `GCS_BUCKET`, `AZURE_STORAGE_CONTAINER` | `ConfigService` fallback for `storage.local.base_path`/`storage.gcs.bucket`/`storage.azure.container` |
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Stripe API key and the signing secret of its webhook endpoint (STORY-053). Both are required to use Stripe |
+| `BILLING_RETURN_URL` | Page of the frontend to which the payment page sends the customer back, with `checkout=success` or `checkout=canceled` added to its query (STORY-055). Default `http://localhost:3000/billing` |
 | `RAZORPAY_*`, `PAYPAL_*` | Payment provider credentials. Not read yet (STORY-057) |
 | `OPENAI_MODERATION_API_KEY` | Moderation provider credential. Required for chat: without it every message gets a 503 (STORY-044) |
 | `NEXT_PUBLIC_API_BASE_URL` | Frontend → backend API base URL |

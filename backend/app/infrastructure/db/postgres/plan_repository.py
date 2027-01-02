@@ -5,6 +5,8 @@ Self-registers under `"postgres"` in `app.core.repository_factory`.
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -14,6 +16,17 @@ from app.domain.billing.entities import Plan, PlanInterval
 from app.domain.billing.repository import IPlanRepository
 from app.infrastructure.db.postgres.models import PlanModel
 from app.infrastructure.db.postgres.session import get_postgres_sessionmaker
+
+
+def _to_entity(row: PlanModel) -> Plan:
+    return Plan(
+        id=row.id,
+        name=row.name,
+        price_cents=row.price_cents,
+        currency=row.currency,
+        interval=PlanInterval(row.interval),
+        quotas_json=row.quotas_json,
+    )
 
 
 class PostgresPlanRepository(IPlanRepository):
@@ -27,17 +40,12 @@ class PostgresPlanRepository(IPlanRepository):
             rows = await session.scalars(
                 select(PlanModel).order_by(PlanModel.price_cents, PlanModel.id)
             )
-            return [
-                Plan(
-                    id=row.id,
-                    name=row.name,
-                    price_cents=row.price_cents,
-                    currency=row.currency,
-                    interval=PlanInterval(row.interval),
-                    quotas_json=row.quotas_json,
-                )
-                for row in rows
-            ]
+            return [_to_entity(row) for row in rows]
+
+    async def get(self, plan_id: UUID) -> Plan | None:
+        async with self._sessionmaker() as session:
+            row = await session.get(PlanModel, plan_id)
+            return None if row is None else _to_entity(row)
 
     async def add_if_missing(self, plan: Plan) -> bool:
         statement = (

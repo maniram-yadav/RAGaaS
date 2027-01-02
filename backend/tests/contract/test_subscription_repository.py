@@ -103,6 +103,53 @@ class SubscriptionRepositoryContract:
 
         assert stored.status is SubscriptionStatus.ACTIVE
 
+    @pytest.mark.parametrize(
+        ("stored", "given", "replaced"),
+        [
+            (SubscriptionStatus.ACTIVE, SubscriptionStatus.PENDING, False),
+            (SubscriptionStatus.CANCELED, SubscriptionStatus.PENDING, False),
+            (SubscriptionStatus.CANCELED, SubscriptionStatus.ACTIVE, False),
+            (SubscriptionStatus.ACTIVE, SubscriptionStatus.CANCELED, True),
+            (SubscriptionStatus.PAST_DUE, SubscriptionStatus.ACTIVE, True),
+            (SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE, True),
+        ],
+    )
+    async def test_of_reports_with_the_same_time_the_more_advanced_stays(
+        self,
+        backend: Backend,
+        stored: SubscriptionStatus,
+        given: SubscriptionStatus,
+        replaced: bool,
+    ) -> None:
+        first = await _subscription(backend, status=stored)
+        await backend.subscriptions.save(first)
+        second = replace(first, status=given, current_period_end=None)
+
+        result = await backend.subscriptions.save(second)
+
+        assert result == (second if replaced else first)
+
+    async def test_simultaneous_reports_with_the_same_time_keep_the_most_advanced(
+        self, backend: Backend
+    ) -> None:
+        plan_id = await backend.create_plan()
+        statuses = [
+            SubscriptionStatus.CANCELED,
+            SubscriptionStatus.PENDING,
+            SubscriptionStatus.ACTIVE,
+            SubscriptionStatus.PENDING,
+        ]
+        for _ in range(5):
+            given = await _subscription(backend, plan_id=plan_id)
+            await asyncio.gather(
+                *(
+                    backend.subscriptions.save(replace(given, id=uuid4(), status=status))
+                    for status in statuses
+                )
+            )
+            (stored,) = await backend.subscriptions.list_by_org(given.org_id)
+            assert stored.status is SubscriptionStatus.CANCELED
+
     async def test_saving_twice_is_the_same_as_once(self, backend: Backend) -> None:
         given = await _subscription(backend)
         await backend.subscriptions.save(given)

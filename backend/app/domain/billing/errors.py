@@ -46,3 +46,43 @@ class InvoiceNotFoundError(Exception):
     def __init__(self, invoice_id: UUID) -> None:
         self.invoice_id = invoice_id
         super().__init__(f"No invoice found with id {invoice_id!s}")
+
+
+class PlanNotFoundError(Exception):
+    """No plan is stored with this id."""
+
+    def __init__(self, plan_id: UUID) -> None:
+        self.plan_id = plan_id
+        super().__init__(f"No plan found with id {plan_id!s}")
+
+
+class PlanNotForSaleError(Exception):
+    """The plan costs nothing, so there is nothing to pay for."""
+
+
+class AlreadySubscribedError(Exception):
+    """The organization has a subscription that isn't over, and a second one would be paid too."""
+
+
+class NotSubscribedError(Exception):
+    """The organization has no running subscription, or not the one asked for.
+
+    Deliberately the same for one that is over, one of another organization and
+    one that doesn't exist, so that ids can't be probed.
+    """
+
+
+class SeveralSubscriptionsError(Exception):
+    """The organization has several running subscriptions, so it has to be said which one."""
+
+    def __init__(self, subscription_ids: list[UUID]) -> None:
+        self.subscription_ids = subscription_ids
+        super().__init__(f"{len(subscription_ids)} running subscriptions")
+
+
+class UnknownPaymentProviderError(Exception):
+    """There is no payment provider with this name."""
+
+
+class WebhookNotApplicableError(Exception):
+    """A genuine event can't be stored yet, so the provider has to send it again."""

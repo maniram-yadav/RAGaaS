@@ -12,6 +12,35 @@ from uuid import UUID, uuid4
 
 from app.domain.billing.payments import InvoiceStatus, SubscriptionStatus
 
+#: The order in which a sale goes through the states. Providers' clocks can be too
+#: coarse to tell which of two reports is newer, and then this decides.
+_PROGRESS: dict[SubscriptionStatus | InvoiceStatus, int] = {
+    SubscriptionStatus.PENDING: 0,
+    SubscriptionStatus.TRIALING: 1,
+    SubscriptionStatus.ACTIVE: 1,
+    SubscriptionStatus.PAST_DUE: 1,
+    SubscriptionStatus.SUSPENDED: 1,
+    SubscriptionStatus.CANCELED: 2,
+    InvoiceStatus.DRAFT: 0,
+    InvoiceStatus.OPEN: 1,
+    InvoiceStatus.UNCOLLECTIBLE: 2,
+    InvoiceStatus.PAID: 3,
+    InvoiceStatus.VOID: 3,
+}
+
+
+def replaceable_statuses(status: SubscriptionStatus | InvoiceStatus) -> list[str]:
+    """The stored statuses that a report of `status` with the same `reported_at` replaces.
+
+    All but the more advanced ones: nothing goes back to waiting for the first
+    payment, and a subscription that is over or an invoice that is paid stays so.
+    """
+    return [
+        other.value
+        for other, progress in _PROGRESS.items()
+        if type(other) is type(status) and progress <= _PROGRESS[status]
+    ]
+
 
 @dataclass(frozen=True, slots=True)
 class Subscription:

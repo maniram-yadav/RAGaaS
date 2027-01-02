@@ -22,6 +22,7 @@ from app.domain.billing import (
     IInvoiceRepository,
     IPlanRepository,
     ISubscriptionRepository,
+    IWebhookEventRepository,
     Plan,
     PlanInterval,
 )
@@ -42,6 +43,7 @@ from app.infrastructure.db.mongo.subscription_repository import MongoSubscriptio
 from app.infrastructure.db.mongo.tabular_profile_repository import MongoTabularProfileRepository
 from app.infrastructure.db.mongo.tabular_store import MongoTabularStore
 from app.infrastructure.db.mongo.user_repository import MongoUserRepository
+from app.infrastructure.db.mongo.webhook_event_repository import MongoWebhookEventRepository
 from app.infrastructure.db.postgres.admin_audit_log_repository import (
     PostgresAdminAuditLogRepository,
 )
@@ -62,6 +64,9 @@ from app.infrastructure.db.postgres.tabular_profile_repository import (
 )
 from app.infrastructure.db.postgres.tabular_store import PostgresTabularStore
 from app.infrastructure.db.postgres.user_repository import PostgresUserRepository
+from app.infrastructure.db.postgres.webhook_event_repository import (
+    PostgresWebhookEventRepository,
+)
 
 ORG = "org-1"
 OTHER_ORG = "org-2"
@@ -84,6 +89,7 @@ class Backend(ABC):
     plans: IPlanRepository
     subscriptions: ISubscriptionRepository
     invoices: IInvoiceRepository
+    webhook_events: IWebhookEventRepository
     #: Raised for a second profile of a column. The interface doesn't name it.
     duplicate_column_error: type[Exception]
 
@@ -217,6 +223,7 @@ def build_postgres_backend(sessionmaker: async_sessionmaker[AsyncSession]) -> Po
         plans=PostgresPlanRepository(sessionmaker),
         subscriptions=PostgresSubscriptionRepository(sessionmaker),
         invoices=PostgresInvoiceRepository(sessionmaker),
+        webhook_events=PostgresWebhookEventRepository(sessionmaker),
         duplicate_column_error=IntegrityError,
         sessionmaker=sessionmaker,
     )
@@ -233,6 +240,7 @@ def build_mongo_backend(connection: mongo.MongoConnection) -> MongoBackend:
         plans=MongoPlanRepository(connection),
         subscriptions=MongoSubscriptionRepository(connection),
         invoices=MongoInvoiceRepository(connection),
+        webhook_events=MongoWebhookEventRepository(connection),
         duplicate_column_error=ValueError,
         connection=connection,
     )

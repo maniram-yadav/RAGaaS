@@ -3,8 +3,8 @@
 ## Overview
 
 Stores which organization subscribed to which plan, and the invoices for it, as the payment provider reports them.
-Implements the `Subscription` and `Invoice` entities of plan §4.8 and §6, on PostgreSQL and MongoDB. Nothing uses it yet:
-STORY-055 will fill it from webhooks, and STORY-056 will look up the plan of an organization.
+Implements the `Subscription` and `Invoice` entities of plan §4.8 and §6, on PostgreSQL and MongoDB. It is
+filled by [webhooks](billing-checkout.md), and STORY-056 will look up the plan of an organization.
 
 ## Interfaces / contracts
 
@@ -42,16 +42,16 @@ Webhooks can come twice, at the same moment and in the wrong order. `save` is on
 - **The newest state stays:** a report with an earlier `reported_at` than the stored one changes nothing. `save` returns
   what is stored, so compare it with what was given to see whether it was applied.
 - **The ids never change:** `id` stays the one of the first save, and a subscription never moves to another organization.
+- **Reports with the same `reported_at`:** the one with the more advanced status stays, as Stripe's times only have full
+  seconds. So `pending` replaces nothing else, nothing replaces `canceled`, and an invoice goes from `draft` over `open`
+  and `uncollectible` to `paid` or `void` (`replaceable_statuses`). If neither is more advanced, the one saved last stays.
 
 What it leaves to the caller:
 
-- **Reports with the same `reported_at`:** the one saved last stays. Stripe's times only have full seconds, and it can
-  send `pending` and `active` within one. The caller should read the stored state first, and not replace it by `pending`
-  or replace `canceled`.
 - **`reported_at` must be the provider's time** (`WebhookEvent.occurred_at`). With the local clock, later webhooks could
   seem outdated. The result of `cancel_subscription` has no time, so leave storing it to the webhook that follows.
 - **An invoice that comes before its subscription** can't be stored. The webhook has to fail, so that it's sent again.
-- **Event ids** aren't remembered here.
+- **Event ids** are remembered by [`IWebhookEventRepository`](billing-checkout.md#how-webhooks-are-applied-once).
 - **Several subscriptions** of one organization are allowed, also several active ones: refusing to store what a customer
   pays for would be worse. Prevent a second one at checkout, and choose by `status` when reading the list.
 
@@ -86,4 +86,5 @@ From `backend/`; all but the last need Docker:
 
 ## Story references
 
-- STORY-054 — everything above.
+- STORY-054 — everything above, except:
+- STORY-055 — which of several reports with the same time stays.

@@ -3,9 +3,8 @@
 ## Overview
 
 One interface for selling subscriptions, whatever the payment provider, with Stripe as the first implementation.
-Implements `IPaymentProvider` of plan §4.8. Nothing calls it yet: the endpoints for checkout, webhooks and cancellation
-are STORY-055, and what they report is stored by
-[these repositories](subscriptions-and-invoices.md).
+Implements `IPaymentProvider` of plan §4.8. Used by the [endpoints](billing-checkout.md) for checkout, webhooks and
+cancellation, and what it reports is stored by [these repositories](subscriptions-and-invoices.md).
 
 ## Interfaces / contracts
 

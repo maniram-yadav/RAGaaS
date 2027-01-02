@@ -5,6 +5,10 @@ Self-registers under `"mongo"` in `app.core.repository_factory`.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID
+
 from pymongo.errors import DuplicateKeyError
 
 from app.core.repository_factory import register_plan_repository
@@ -12,6 +16,17 @@ from app.domain.billing.entities import Plan, PlanInterval
 from app.domain.billing.repository import IPlanRepository
 from app.infrastructure.db.mongo.connection import PLANS, MongoConnection, get_mongo_connection
 from app.infrastructure.db.mongo.json_text import from_json_text, to_json_text
+
+
+def _to_entity(record: Mapping[str, Any]) -> Plan:
+    return Plan(
+        id=record["_id"],
+        name=record["name"],
+        price_cents=record["price_cents"],
+        currency=record["currency"],
+        interval=PlanInterval(record["interval"]),
+        quotas_json=from_json_text(record["quotas_json"]),
+    )
 
 
 class MongoPlanRepository(IPlanRepository):
@@ -23,16 +38,14 @@ class MongoPlanRepository(IPlanRepository):
     async def list_all(self) -> list[Plan]:
         collection = await self._connection.collection(PLANS)
         return [
-            Plan(
-                id=record["_id"],
-                name=record["name"],
-                price_cents=record["price_cents"],
-                currency=record["currency"],
-                interval=PlanInterval(record["interval"]),
-                quotas_json=from_json_text(record["quotas_json"]),
-            )
+            _to_entity(record)
             async for record in collection.find().sort([("price_cents", 1), ("_id", 1)])
         ]
+
+    async def get(self, plan_id: UUID) -> Plan | None:
+        collection = await self._connection.collection(PLANS)
+        record = await collection.find_one({"_id": plan_id})
+        return None if record is None else _to_entity(record)
 
     async def add_if_missing(self, plan: Plan) -> bool:
         collection = await self._connection.collection(PLANS)

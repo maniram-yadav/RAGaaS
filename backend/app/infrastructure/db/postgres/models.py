@@ -7,8 +7,9 @@
 `TabularColumnProfileModel` maps `app.domain.processing.column_profile`
 (STORY-027). `TabularRowModel` holds the rows of `ITabularStore` (STORY-029),
 `AdminAuditLogModel` maps `app.domain.admin.entities` (STORY-050), `PlanModel` maps
-`app.domain.billing.entities` (STORY-052), and `SubscriptionModel` and `InvoiceModel`
-map `app.domain.billing.subscriptions` (STORY-054). All intentionally live here
+`app.domain.billing.entities` (STORY-052), `SubscriptionModel` and `InvoiceModel` map
+`app.domain.billing.subscriptions` (STORY-054), and `WebhookEventModel` holds what
+`IWebhookEventRepository` remembers (STORY-055). All intentionally live here
 (infra), not in `app/domain/**` — the domain layer stays framework-free
 (Dependency Inversion). Conversion between an ORM row and its domain entity
 happens in the matching `Postgres*Repository`.
@@ -307,3 +308,16 @@ class InvoiceModel(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False)
     issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     reported_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class WebhookEventModel(Base):
+    """`webhook_events` table — events of payment providers that were processed."""
+
+    __tablename__ = "webhook_events"
+
+    provider: Mapped[str] = mapped_column(String(32), primary_key=True)
+    event_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    # Not read by the application. It allows deleting old records.
+    processed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )

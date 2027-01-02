@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import case, delete, select
+from sqlalchemy import and_, case, delete, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -16,7 +16,7 @@ from app.core.repository_factory import register_invoice_repository
 from app.domain.billing.errors import InvoiceNotFoundError, SubscriptionNotFoundError
 from app.domain.billing.payments import InvoiceStatus
 from app.domain.billing.repository import IInvoiceRepository
-from app.domain.billing.subscriptions import Invoice
+from app.domain.billing.subscriptions import Invoice, replaceable_statuses
 from app.infrastructure.db.postgres.models import InvoiceModel, SubscriptionModel
 from app.infrastructure.db.postgres.session import get_postgres_sessionmaker
 
@@ -56,7 +56,13 @@ class PostgresInvoiceRepository(IInvoiceRepository):
             reported_at=invoice.reported_at,
         )
         given = statement.excluded
-        applies = model.reported_at <= given.reported_at
+        applies = or_(
+            model.reported_at < given.reported_at,
+            and_(
+                model.reported_at == given.reported_at,
+                model.status.in_(replaceable_statuses(invoice.status)),
+            ),
+        )
         # Conditions per column instead of a `WHERE`, which would return no row if
         # nothing is to be changed.
         upsert = statement.on_conflict_do_update(
