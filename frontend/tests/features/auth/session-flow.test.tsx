@@ -117,6 +117,19 @@ describe("administration link", () => {
   });
 });
 
+describe("billing link", () => {
+  it.each([
+    ["owner", "org", true],
+    ["admin", "org", true],
+    ["member", "org", false],
+    ["member", null, true],
+  ])("for the role %s in the organization %s: %s", async (role, org_id, shown) => {
+    await send(signupRoute, ada);
+    backend.override = { path: "/api/me", status: 200, body: { ...ada, role, org_id } };
+    expect((await loadPortal()).includes('href="/billing"')).toBe(shown);
+  });
+});
+
 describe("cookies", () => {
   it("are httpOnly, SameSite=Lax and live as long as their token", async () => {
     const response = await send(signupRoute, ada);

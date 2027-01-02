@@ -2,7 +2,7 @@
 
 ## Overview
 
-Lets browser code call the backend's chat, conversation, document and admin config endpoints without ever
+Lets browser code call the backend's chat, conversation, document, admin config and billing endpoints without ever
 seeing the access token. `apiFetch` calls a Next.js route handler on the page's own origin; the handler reads the
 httpOnly cookie set by [auth-ui.md](auth-ui.md) and forwards the request with a bearer token. Supports the
 streaming chat and upload UI of plan §9.
@@ -74,3 +74,4 @@ See [docs/reference/configuration.md](../reference/configuration.md) for the ful
   ([auth-ui.md](auth-ui.md)).
 - STORY-025 — `apiUpload`, covered by the tests of [chat-ui.md](chat-ui.md).
 - STORY-051 — `PUT`, and the admin config endpoint, see [admin-config-ui.md](admin-config-ui.md).
+- STORY-058 — the billing endpoints, see [billing-ui.md](billing-ui.md).

@@ -70,6 +70,9 @@ describe("forwarding", () => {
     ["POST", `chat/${ID}/message/stream`],
     ["GET", "admin/config"],
     ["PUT", "admin/config"],
+    ["GET", "billing/subscriptions"],
+    ["POST", "billing/checkout-session"],
+    ["POST", "billing/cancel"],
   ] as const)("%s %s reaches the backend with the bearer token", async (method, path) => {
     expect((await call(method, path)).status).toBe(200);
     expect(received[0]).toMatchObject({ method, url: `/api/${path}` });
@@ -252,6 +255,9 @@ describe("rejected requests", () => {
     ["DELETE", "admin/config"],
     ["GET", "admin"],
     ["GET", "admin/config/llm"],
+    ["POST", "billing/webhook/stripe"],
+    ["POST", "billing/subscriptions"],
+    ["GET", "billing/cancel"],
   ] as const)("%s %s is not on the allow-list", async (method, path) => {
     expect((await call(method, path)).status).toBe(404);
     expect(received).toHaveLength(0);

@@ -1,5 +1,5 @@
 import { render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import HomePage, { generateMetadata as homeMetadata } from "../../app/(marketing)/page";
 import PricingPage, {
@@ -7,6 +7,8 @@ import PricingPage, {
 } from "../../app/(marketing)/pricing/page";
 import AboutPage, { generateMetadata as aboutMetadata } from "../../app/(marketing)/about/page";
 import MarketingLayout from "../../app/(marketing)/layout";
+
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => undefined }) }));
 
 describe("(marketing) route group", () => {
   it("renders the home page with links to pricing/about/login", () => {
@@ -26,8 +28,11 @@ describe("(marketing) route group", () => {
     expect(metadata.description).toBeTruthy();
   });
 
-  it("renders the pricing page", () => {
-    render(<PricingPage />);
+  // Its content is covered by tests/features/billing/PricingPage.test.tsx.
+  it("renders the pricing page", async () => {
+    vi.stubGlobal("fetch", async () => new Response("[]"));
+    render(await PricingPage());
+    vi.unstubAllGlobals();
     expect(screen.getByRole("heading", { name: /^Pricing$/i })).toBeInTheDocument();
   });
 

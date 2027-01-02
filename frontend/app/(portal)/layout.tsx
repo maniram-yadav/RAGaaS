@@ -7,6 +7,7 @@ import { SessionRefresher } from "../../features/auth/components/SessionRefreshe
 import { SessionUnavailable } from "../../features/auth/components/SessionUnavailable";
 import { UserMenu } from "../../features/auth/components/UserMenu";
 import { getSession } from "../../features/auth/server/session";
+import { canManageBilling } from "../../features/billing/rules";
 
 /**
  * Guards every portal page. Next does not re-run layouts on client-side
@@ -33,7 +34,11 @@ export default async function PortalLayout({ children }: { children: ReactNode }
               <Link href="/chat" className="block hover:text-foreground">
                 Chat
               </Link>
-              <div>Billing</div>
+              {canManageBilling(session.user) ? (
+                <Link href="/billing" className="block hover:text-foreground">
+                  Billing
+                </Link>
+              ) : null}
               {session.user.role === "admin" ? (
                 <Link href="/admin" className="block hover:text-foreground">
                   Administration

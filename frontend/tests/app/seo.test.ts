@@ -26,6 +26,7 @@ describe("SEO metadata routes", () => {
     expect(disallow).toContain("/dashboard");
     expect(disallow).toContain("/chat");
     expect(disallow).toContain("/admin");
+    expect(disallow).toContain("/billing");
     expect(result.sitemap).toBe("http://localhost:3000/sitemap.xml");
   });
 });

@@ -1,4 +1,4 @@
-/** Server-side client for the backend's auth API (backend/app/api/auth.py). */
+/** Server-side client for the backend, mainly its auth API (backend/app/api/auth.py). */
 import type { AuthUser, LoginInput, SignupInput } from "../types";
 
 const TIMEOUT_MS = 10_000;
@@ -24,7 +24,7 @@ export function backendUrl(path: string): string {
   return `${process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000"}${path}`;
 }
 
-async function request(path: string, init: RequestInit): Promise<Response> {
+export async function request(path: string, init?: RequestInit): Promise<Response> {
   const response = await fetch(backendUrl(path), {
     ...init,
     cache: "no-store",

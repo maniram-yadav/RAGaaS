@@ -11,7 +11,7 @@ authenticated app, behind a guard) — plus the SEO primitives (`generateMetadat
 `sitemap.xml`/`robots.txt` metadata routes) and the shared design system (Tailwind design tokens +
 `components/ui` primitives) that every later frontend story builds on. This story only owns
 structure/shell/styling. Auth was wired up later in STORY-024 (see [auth-ui.md](auth-ui.md)); chat is
-STORY-025 and billing is STORY-058.
+STORY-025 and billing, with the plans on the pricing page, is STORY-058 (see [billing-ui.md](billing-ui.md)).
 
 ## Interfaces / contracts
 
